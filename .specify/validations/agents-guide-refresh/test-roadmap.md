@@ -6,7 +6,7 @@
 - Conteúdo: reescrita do guia do repositório — bandas de saúde sobem para a definição vigente (Poor [0,31), Moderate [31,71), Healthy [71,100], NaN≠0), camadas Domain/Services/Controllers/ModEntry, comandos com `GamePath`, estado sparse/NaN, CI/merge (dev/main) e o gap de deploy. Nenhum código muda.
 
 ## Steps
-1. `git diff --stat`: exatamente 1 arquivo (`AGENTS.md`), 73+/86−.
+1. `git diff --stat -- AGENTS.md`: exatamente o `AGENTS.md`, 73+/86− (o PR total inclui este roadmap/evidence em `.specify/validations/agents-guide-refresh/`).
 2. Revisão do diff integral: sem credenciais, sem instrução contradizendo `.editorconfig`/analyzers vigentes, caminhos reais do repo.
 3. ACR independente do diff (factual, advisory).
 4. Remoto no head exato: `sdd-gate` + `Build and Test` + `Quality Gate/*` verdes antes do merge em `dev`.

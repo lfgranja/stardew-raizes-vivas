@@ -16,7 +16,7 @@ Strict layering:
 
 | Layer | Rule |
 |---|---|
-| `LivingRoots/Domain/` | Framework-free contracts + pure rules. No `using StardewModdingAPI` anywhere. Nested `Domain/AGENTS.md` forbids SMAPI; `Architecture/DomainLayeringTests.cs` is stricter (forbids both `StardewModdingAPI` and `StardewValley` usings) and its header currently documents 3 violating files — **do not assume this test is green**. |
+| `LivingRoots/Domain/` | Framework-free contracts + pure rules. No `using StardewModdingAPI` anywhere. Nested `Domain/AGENTS.md` forbids SMAPI; `Architecture/DomainLayeringTests.cs` is stricter (forbids both `StardewModdingAPI` and `StardewValley` usings). Its header is outdated (lists 3 already-migrated files); `grep "using Stardew" LivingRoots/Domain/` is empty today, so the test is green — update the header when touching it. |
 | `LivingRoots/Services/` | Application implementations + SMAPI persistence and providers. Nested `Services/AGENTS.md` documents local rules. |
 | `LivingRoots/Controllers/ModController.cs` | All SMAPI event handlers, `_state` machine, host locks, MP sync, input/rendering. |
 | `LivingRoots/ModEntry.cs` | **Sole composition root**; only production site of `new ModController(...)` in `WireCompositionRoot`. |
@@ -72,7 +72,7 @@ PYTHONPATH=scripts/quality-gate python -m pytest scripts/quality-gate/tests -q
 gh pr checks <n> --watch --interval 30
 ```
 
-`GamePath` may be overridden via `STARDEW_GAME_PATH`; `/home/luis/stardew-assemblies` is the known local bundle. `-m:1` exists because a swap-exhausted host hit `SIGABRT`/`MSB4166` on parallel Release builds. `scripts/release-gate.sh` uses `--disable-build-servers` for determinism.
+`STARDEW_GAME_PATH` overrides the bundle path **only in the shell scripts** (`scripts/release-gate.sh`, `scripts/verify-scenario.sh`, `scripts/lib/preflight.sh`); direct `dotnet build|test` commands take the MSBuild property `GamePath=...` as shown above (csproj default is host-specific). `/home/luis/stardew-assemblies` is the known local bundle. `-m:1` exists because a swap-exhausted host hit `SIGABRT`/`MSB4166` on parallel Release builds. `scripts/release-gate.sh` uses `--disable-build-servers` for determinism.
 
 ## Code Conventions & Common Patterns
 
@@ -82,7 +82,7 @@ gh pr checks <n> --watch --interval 30
 - **i18n parity**: every player-facing string ships in `default`, `en`, `pt`; tests and `scripts/ci/i18n-parity-check.py` assert identical key sets. Refusal keys in `Constants.cs`, values in `i18n/*.json`.
 - **State**: sparse cache, NaN = unknown. Never collapse unknown to zero except at explicit producer baselines (first compost, agrochemical/crioulo baseline = 100). Snapshot under lock, then I/O/logging/callbacks outside the lock.
 - **Concurrency**: `Interlocked`/`Volatile` for `_state`; `lock` for caches/dedupe maps; first-wins per-tile locks. Handler fields are stored so `Dispose` detaches the exact delegate.
-- **Git / governance**: commit with targeted `git add <file> && git commit -m "feat/fix/docs: <summary> — <file> — <why>"`. **Never `git add -A`** (repo root is full of gitignored artifacts); the `after_analyze` hook commits everything staged — check `git diff --cached --stat` first. Never force-push, enable auto-merge, simulate approval, or hand-edit `GATE3:BEGIN`/`END` blocks (runner-maintained). `STATE.md` and `escalations.yaml` are append-only; leases go in `.specify/queue/concurrency.jsonl`.
+- **Git / governance**: commit with targeted `git add <file> && git commit -m "feat/fix/docs: <summary> — <file> — <why>"`. **Never `git add -A`** (repo root is full of gitignored artifacts); the `after_analyze` hook commits everything staged — check `git diff --cached --stat` first. Never force-push, enable auto-merge, simulate approval, or hand-edit `GATE3:BEGIN`/`END` blocks (runner-maintained). `STATE.md` and `escalations.yaml` preserve history (append/update via PR; never delete records); leases go in `.specify/queue/concurrency.jsonl`.
 - **External writing**: PR bodies/comments and escalations must be didactic, with explicit URLs and `[EV]`/`[NV]`/`[INF]` labels; never paste credentials.
 
 ## Important Files
@@ -105,7 +105,7 @@ gh pr checks <n> --watch --interval 30
 
 - **.NET**: no `global.json`; CI pins SDK **10.0.x** (format/build/test toolchain), target frameworks: mod + verification mod `net6.0` (SMAPI boundary — **cannot be retargeted**), tests + verification runner `net10.0` (SDK 18.12 / xunit 4.0.1 compatibility work). `LangVersion=latest`, `RollForward=Major`, overflow checking on project-wide; only intentional `unchecked(...)` is the flag-clear in `ModController`.
 - **Game assemblies**: private release `lfgranja/stardew-raizes-vivas-builddeps` (`gamepath-v1` / `gamepath.zip`), downloaded with `BUILDDEPS_TOKEN` (Actions **and** Dependabot secret). Built-in `GITHUB_TOKEN` cannot reach it. A check failing with `::error::BUILDDEPS_TOKEN is not set` means **provisioning, not a source regression** — never paint or relax a check.
-- **NuGet**: `dotnet` CLI, default feeds, no central package management; `packages.lock.json` + `dotnet restore --locked-mode` are hard gates. Key pins: ModBuildConfig 4.4.0, SonarAnalyzer.CSharp 10.37.0.15768, NetAnalyzers 11.0.100, xUnit 2.9.2, Moq 4.20.72, FsCheck 2.16.6, coverlet 10.1.1, Test SDK 18.12.0, STJ 11.0.0. `Microsoft.Coyote` is package-only (unused).
+- **NuGet**: `dotnet` CLI, default feeds, no central package management; `packages.lock.json` + `dotnet restore --locked-mode` are hard gates. Key pins: ModBuildConfig 4.4.0, SonarAnalyzer.CSharp 10.38.0.16364, NetAnalyzers 11.0.100, xUnit 2.9.2, Moq 4.20.72, FsCheck 2.16.6, coverlet 10.1.1, Test SDK 18.12.0, STJ 11.0.0. `Microsoft.Coyote` is package-only (unused).
 - **Python / tools**: `python3` 3.12 gate scripts with `PYTHONPATH=scripts/quality-gate`; `semgrep==1.182.1` in `requirements-ci.txt`; local tools restored via `dotnet tool restore` from root `dotnet-tools.json`; `npx --yes jscpd@5.4.2` is the duplication gate.
 - **CI / merge**: GitHub Actions, CLI `gh`. `dev` requires `sdd-gate` + `Build and Test`, `strict:true`, 0 reviews, `enforce_admins:true`; `main` requires `sdd-gate` + 1 distinct approver, `strict:true`, signatures, and currently `enforce_admins:false` (owner decision `GOV-ADMIN-BYPASS`). Green `sdd-gate` alone does **not** prove build/test/format.
 - **Deploy gap**: `.github/workflows/release.yml` triggers only on tags `v*.*.*` with `vars.BUILDDEPS_ENABLED == 'true'`; merging `main` does **not** deploy. Promotion/deploy/tag are human-only.
