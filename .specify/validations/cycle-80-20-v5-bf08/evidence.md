@@ -27,7 +27,7 @@ estado gráfico, de save de jogo ou de interação manual.
 - O bundle `evidence-bundle-run-20261122T040544Z-738e` **não está presente neste
   checkout** (gitignored): declarado aqui, ele não é usado como prova.
 - [NV]: checks remotos do PR ainda não observados.
-- [NV]: promoção do PR #844 pendente pelo SWE — nunca mergeado por agente.
+- PR #844 mergeado pelo SWE (merge commit `47e43de`, 2026-12-09T03:19:09Z), antes deste arquivo ser commitado no PR #846; substituído pelo PR de promoção #847 para a janela BF-08.
 
 ## Passos
 
@@ -59,6 +59,6 @@ clean except preserved `.omp/` in main checkout and cycle files in worktree
 pre-commit.
 
 - [NV]: checks remotos do PR ainda não observados.
-- [NV]: promoção do PR #844 pendente pelo SWE (nunca mergeado por agente).
+- PR #844 mergeado pelo SWE (merge commit `47e43de`, 2026-12-09T03:19:09Z), antes deste arquivo ser commitado no PR #846; substituído pelo PR de promoção #847 para a janela BF-08.
 - Bundle `evidence-bundle-run-20261122T040544Z-738e` ausente neste checkout
   (gitignored) — declarado, não usado como prova.
