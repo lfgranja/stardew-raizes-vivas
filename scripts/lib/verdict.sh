@@ -482,6 +482,8 @@ PY
     local candidate
     for candidate in \
         "${RUNNER_EVALUATOR_DLL:-}" \
+        "LivingRoots.Verification.Runner/bin/Release/net10.0/LivingRoots.Verification.Runner.dll" \
+        "LivingRoots.Verification.Runner/bin/Debug/net10.0/LivingRoots.Verification.Runner.dll" \
         "LivingRoots.Verification.Runner/bin/Release/net6.0/LivingRoots.Verification.Runner.dll" \
         "LivingRoots.Verification.Runner/bin/Debug/net6.0/LivingRoots.Verification.Runner.dll"; do
         if [[ -n "$candidate" && -f "$candidate" ]]; then
