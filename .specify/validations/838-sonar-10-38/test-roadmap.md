@@ -45,18 +45,26 @@
 4. **Remote Build and Test at the exact head**
    Confirm the Build and Test workflow for the same head SHA.
    Expected: Build and Test passes (restore/build/test green with
-   SonarAnalyzer `10.38.0.16364`).
+   SonarAnalyzer `10.38.0.16364`). Note: Build and Test restores without
+   `--locked-mode`; the locked-mode restore that actually validates the
+   lock files is `Quality Gate / build-analysis` (step 5).
 
-5. **Remote Quality Gate / static analysis at the exact head**
+5. **Remote Quality Gate / build-analysis (locked-mode) at the exact head**
+   Confirm the Quality Gate/build-analysis job for the same head SHA.
+   Expected: `dotnet restore --locked-mode` succeeds, proving csproj pins
+   and `packages.lock.json` agree on `10.38.0.16364`.
+
+6. **Remote Quality Gate / static analysis at the exact head**
    Confirm the Quality Gate/static workflow for the same head SHA.
    Expected: Quality Gate/static passes, including the analyzer-config
    contract test that previously failed on the stale `10.37.0.15768` pin.
 
-6. **Diff hygiene before merge**
-   Run: `git -C <worktree> diff --stat`
-   Expected: only the `SONAR_VERSION` pin line in
-   `scripts/quality-gate/tests/test_analyzer_config.py` (plus this untracked
-   roadmap under `.specify/validations/838-sonar-10-38/`).
+7. **Diff hygiene before merge**
+   Run: `git -C <worktree> diff --stat c5260be...HEAD`
+   Expected: exactly 8 arquivos — os 3 `.csproj` bumpados, seus 3
+   `packages.lock.json`, a linha `SONAR_VERSION` em
+   `scripts/quality-gate/tests/test_analyzer_config.py`, e este roadmap
+   mais `evidence.md` em `.specify/validations/838-sonar-10-38/`.
 
 ## Rollback
 
