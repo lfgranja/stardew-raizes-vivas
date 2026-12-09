@@ -68,7 +68,8 @@ assert_file_exists "$adir/attempts/1/attempt.json" "attempt.json"
 # evaluate the scenario's multiplier + between predicates. The wrapper must
 # pass the pre record, not just the after record, or the multiplier fails with
 # unmeasured-actual.
-v_eval_dll="$HARNESS_REPO_ROOT/LivingRoots.Verification.Runner/bin/Release/net6.0/LivingRoots.Verification.Runner.dll"
+v_eval_dll="$HARNESS_REPO_ROOT/LivingRoots.Verification.Runner/bin/Release/net10.0/LivingRoots.Verification.Runner.dll"
+[[ -f "$v_eval_dll" ]] || v_eval_dll="$HARNESS_REPO_ROOT/LivingRoots.Verification.Runner/bin/Release/net6.0/LivingRoots.Verification.Runner.dll"
 if [[ -f "$v_eval_dll" ]] && command -v dotnet >/dev/null 2>&1; then
     vbundle="$HARNESS_SANDBOX/verdict-bundle"
     mkdir -p "$vbundle/artifacts"
