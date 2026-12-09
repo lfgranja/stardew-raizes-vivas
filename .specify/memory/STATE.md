@@ -387,3 +387,23 @@
 - **Fila SWE**: chave `atualizacao_ci` acrescentada ao item `ESC-LR-20261122-008`, preservando o registro anterior (05:31:56Z / `4b92cd8`).
 - **Smoke 031 concluído**: `SMOKE_SKIP_INTEGRATION=1 scripts/tests/run-all.sh` isolado terminou `RC=0` às **05:42:22Z** — **51 arquivos, 50 passed, 0 failed, 1 skipped** (`test-integration.sh`). Com etapas 1–4 e 6–7 já verificadas, isso fecha a evidência local do ciclo 031 sem reivindicar a linha `ALL STEPS PASSED` do processo interrompido por teto.
 - **Próximo 80/20**: nenhum candidato autônomo; somente owner/SWE (merge em `main`, tag/release, D1, E, SC-004, `RUNNER_AUDIT_STORE`).
+
+## Orquestração autônoma v5.1 — AGENTS.md refresh + diagnóstico (2026-12-09)
+
+- **Sessão**: `session_title` = "stardew-raizes-vivas - orquestração autônoma ciclo 80/20 v5.1"; `session_id` = `20261209T120000Z-lrv-orchestration-v5-1`. Âncora `[EV]`: `dev`=`origin/dev`=`3b6b921` (pós-merge #856); 0 PRs abertos; factory HEAD não materializado.
+- **Diagnóstico time-boxed `[EV]`**: (1) **Flaky não reproduzível** — `VisualizationCacheInvalidationInvariantsTests` 5/5 em execução fresca (2026-12-09), confirma diagnóstico anterior. (2) **CI verde** — 19 runs recentes `success` (API). (3) **Code-scanning: 0 alertas abertos**. (4) **Todos os 38 bugs** têm tríade completa (fix applied ou closure retrospectivo). (5) **Spec 010**: 53 tarefas abertas, todas de teste/verificação (T020-T042, T138-T150, T155-T171) — nenhuma implementação nova; runner já funcional (7 machine-pass).
+- **Bloco 5 (Anexo F)**: filtro eliminatório aplicado a candidatos potenciais:
+  - **AGENTS.md refresh** → IMPLEMENTAÇÃO (docs como artefato de consumidor): I3·C5·F3·E'5·R'4 = **900/3125 (28,8%)**. Fechou com PR #856 merged em `dev` (`3b6b921`). ✅
+  - **Spec 010 test tasks** → REFINAMENTO (testes para código já existente e funcional) — inelegível como 80/20.
+  - **Legacy specs (001/003/011)** → REFINAMENTO (checkboxes stale) — inelegível.
+  - **Partial bugs** (curl-https, mulch-complexity, etc.) → já fixados (applied/closure retrospectivo) — sem código novo.
+  - **BF-09 Rotation** → RED zone + sem assess/spec → depende de sessão pareada humana ou defer 0.3.0.
+  - **BF-10 zero-persistido** → congelado T100.
+  - **BF-01/06/07** → autorização SWE (tag, secrets, deploy).
+  - **BF-02/03/04** → humano (D1, E, SC-004).
+  - **BF-05** → owner-gated (destino do dono: store WORM + vars + https).
+- **DoD cumprida**: artefato = PR #856 merged em `dev` com AGENTS.md refresh; consumidor = agentes futuros operando sobre estado versionado; prova = sdd-gate + Build and Test + Quality Gate + SonarCloud + Check Formatting + Protected Paths + verify = GREEN no head exato; ACR = docs-only, NO BLOCKERS.
+- **Escalonamento §7 (Anexo D)**: nenhum candidato IMPLEMENTAÇÃO/CORREÇÃO autônomo passa o filtro. Itens restantes são todos SWE/human-gated. Ciclo fecha por escalonamento, não por PR de código.
+- **O que resta ao SWE (ordem)**: (1) decidir destino BF-05 (store WORM + `vars.RUNNER_AUDIT_STORE` + mecanismo https); (2) agendar D1 real + atestação E + SC-004; (3) autorizar (ou deferir) assess de Rotation pareado; (4) tag/release `0.2.0` + deploy-on-main; (5) decidir `enforce_admins` (admin bypass vs reendurecer). Nenhum agente executará 1–5.
+- **[NV] preservado**: D1, atestação E, SC-004, tag/release pública, canais, `RUNNER_AUDIT_STORE`, segredos Dependabot, `enforce_admins` decisão, Rotation RED-zone assess.
+- **Anti-loop**: este ciclo aterrissou 1 incremento mergeado em `dev` (#856), quebrando sequência de escalonamento-only. Próximo ciclo só com decisão do SWE ou regressão provada.
