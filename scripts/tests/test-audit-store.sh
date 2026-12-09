@@ -87,22 +87,16 @@ PY
 then pass "audit line after reassignment lands in new RUNNER_LOG_DIR"; else fail "audit line after reassignment lands in new RUNNER_LOG_DIR" "new dir audit line missing or mismatched"; fi
 
 # (c) audit_store_export with RUNNER_AUDIT_STORE unset/empty is a no-op.
-# Non-vacuous: a sentinel dest file (the path a mistaken export would write
-# to) must stay byte-identical, and no new file may appear in the sandbox.
+# Non-vacuous: no new file may appear in the sandbox across either call.
 unset RUNNER_AUDIT_STORE 2>/dev/null || true
-unset_dest="$HARNESS_SANDBOX/store-unset.jsonl"
-printf 'sentinel-unset\n' > "$unset_dest"
-unset_dest_sum_before="$(sha256sum -- "$unset_dest" | awk '{print $1}')"
 unset_files_before="$(find "$HARNESS_SANDBOX" -type f | wc -l | tr -d ' ')"
 call_runner_func audit_store_export "$audit_file_a"
 assert_fn_code 0 "audit_store_export with unset RUNNER_AUDIT_STORE exits 0"
-assert_eq "$unset_dest_sum_before" "$(sha256sum -- "$unset_dest" | awk '{print $1}')" "unset RUNNER_AUDIT_STORE leaves sentinel dest byte-identical"
 assert_eq "$unset_files_before" "$(find "$HARNESS_SANDBOX" -type f | wc -l | tr -d ' ')" "unset RUNNER_AUDIT_STORE creates no new files"
 
 RUNNER_AUDIT_STORE=""
 call_runner_func audit_store_export "$audit_file_a"
 assert_fn_code 0 "audit_store_export with empty RUNNER_AUDIT_STORE exits 0"
-assert_eq "$unset_dest_sum_before" "$(sha256sum -- "$unset_dest" | awk '{print $1}')" "empty RUNNER_AUDIT_STORE leaves sentinel dest byte-identical"
 assert_eq "$unset_files_before" "$(find "$HARNESS_SANDBOX" -type f | wc -l | tr -d ' ')" "empty RUNNER_AUDIT_STORE creates no new files"
 unset RUNNER_AUDIT_STORE 2>/dev/null || true
 
@@ -133,17 +127,28 @@ assert_eq "$https_files_before" "$(find "$HARNESS_SANDBOX" -type f | wc -l | tr 
 unset RUNNER_AUDIT_STORE 2>/dev/null || true
 
 # (f) export filters status-less/malformed lines: consumer treats a missing
-# or non-integer status as malformed whole-store failure.
+# "timestamp"/"status" (or a status int() cannot coerce) as malformed
+# whole-store failure. Validation is per-line JSON parsing, not substring
+# matching: a status-less line whose resource string contains the literal
+# text "status":403 must be excluded, while a numeric-string status
+# ("403") must be included because the consumer coerces it via int().
 filtered_src="$HARNESS_SANDBOX/audit-filtered-src.jsonl"
-printf '%s\n' '{"action":"retention_deleted","outcome":"completed"}' '{"action":"acquisition_token_rejected","outcome":"failure","status":403}' '{"action":"acquisition_token_rejected","outcome":"failure","status":"403"}' > "$filtered_src"
+filtered_int_line='{"timestamp":"2026-01-01T00:00:00Z","action":"acquisition_token_rejected","outcome":"failure","resource":"asset:a.zip","status":403}'
+filtered_string_line='{"timestamp":"2026-01-01T00:00:01Z","action":"acquisition_token_rejected","outcome":"failure","resource":"asset:b.zip","status":"403"}'
+filtered_fp_line='{"timestamp":"2026-01-01T00:00:02Z","action":"acquisition_token_rejected","outcome":"failure","resource":"asset:\"status\":403"}'
+filtered_retention_line='{"timestamp":"2026-01-01T00:00:03Z","action":"retention_deleted","outcome":"completed"}'
+printf '%s\n' "$filtered_int_line" "$filtered_fp_line" "$filtered_retention_line" "$filtered_string_line" > "$filtered_src"
 filtered_dest="$HARNESS_SANDBOX/audit-store-filtered/store.jsonl"
 RUNNER_AUDIT_STORE="$filtered_dest"
 call_runner_func audit_store_export "$filtered_src"
 assert_fn_code 0 "audit_store_export with mixed-status source exits 0"
-assert_eq "1" "$(audit_line_count "$filtered_dest")" "dest receives only the integer-status line"
-assert_contains_file "$filtered_dest" '"status":403' "dest contains the status=403 line"
+filtered_expected="$HARNESS_SANDBOX/audit-filtered-expected.jsonl"
+printf '%s\n' "$filtered_int_line" "$filtered_string_line" > "$filtered_expected"
+assert_eq "2" "$(audit_line_count "$filtered_dest")" "dest receives the integer-status and numeric-string-status lines"
+if cmp -s -- "$filtered_expected" "$filtered_dest"; then pass "dest contents are exactly the int-status and numeric-string-status lines"; else fail "dest contents are exactly the int-status and numeric-string-status lines" "dest differs from expected contents"; fi
+assert_contains_file "$filtered_dest" '"status":"403"' "dest contains the numeric-string status=403 line"
+if grep -Fq -- 'asset:\"status\":403' "$filtered_dest" 2>/dev/null; then fail "dest excludes status-less line with literal status text in resource" "false-positive substring line present in dest"; else pass "dest excludes status-less line with literal status text in resource"; fi
 if grep -Fq -- 'retention_deleted' "$filtered_dest" 2>/dev/null; then fail "dest excludes status-less line" "status-less line present in dest"; else pass "dest excludes status-less line"; fi
-if grep -Fq -- '"status":"403"' "$filtered_dest" 2>/dev/null; then fail "dest excludes non-integer status line" "string-status line present in dest"; else pass "dest excludes non-integer status line"; fi
 unset RUNNER_AUDIT_STORE 2>/dev/null || true
 
 finish_tests

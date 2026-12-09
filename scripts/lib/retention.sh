@@ -132,20 +132,68 @@ retention_export() {
     fi
     return 0
 }
+# _audit_store_filter_valid <src> -> stdout: only lines satisfying the
+# consumer contract (security-aggregation.yml): a JSON object with a
+# non-empty string "timestamp" and a "status" that is an integer or a
+# numeric string coercible via int(). A substring match is not enough: a
+# status-less line whose resource value contains the literal text
+# "status":403 must not validate, and status-less lines (e.g. retention
+# events) are skipped rather than poisoning the whole store.
+_audit_store_filter_valid() {
+    local src="$1"
+    if command -v python3 >/dev/null 2>&1; then
+        python3 - "$src" <<'PY'
+import json
+import sys
+
+
+def _is_valid(line):
+    try:
+        obj = json.loads(line)
+    except ValueError:
+        return False
+    if not isinstance(obj, dict):
+        return False
+    timestamp = obj.get("timestamp")
+    if not isinstance(timestamp, str) or not timestamp:
+        return False
+    if "status" not in obj:
+        return False
+    status = obj["status"]
+    if type(status) is int:
+        return True
+    if isinstance(status, str):
+        try:
+            int(status)
+        except ValueError:
+            return False
+        return True
+    return False
+
+
+with open(sys.argv[1], encoding="utf-8", errors="replace") as fh:
+    for raw in fh:
+        line = raw.rstrip("\r\n")
+        if line and _is_valid(line):
+            print(line)
+PY
+    else
+        # Fallback when python3 is unavailable: strict anchored grep. It
+        # cannot parse JSON, so it requires "timestamp" as the first key
+        # and a bare-integer status; unconfirmed lines are dropped (fail
+        # closed) rather than risk poisoning the whole store.
+        grep -E '^\{"timestamp":"[^"]+",.*"status":-?[0-9]+[,}]' -- "$src" || true
+    fi
+}
+
 _audit_store_export_append() {
     local src="$1" dest="$2" line
     while IFS= read -r line || [[ -n "$line" ]]; do
         [[ -z "$line" ]] && continue
-        # Consumer contract (security-aggregation.yml): a line with a missing
-        # or non-integer "status" makes the whole store malformed. Retention
-        # events carry no status, so skip status-less/malformed lines here.
-        if ! printf '%s\n' "$line" | grep -Eq '"status":[[:space:]]*-?[0-9]+'; then
-            continue
-        fi
         if ! grep -Fxq -- "$line" "$dest" 2>/dev/null; then
             printf '%s\n' "$line" >> "$dest"
         fi
-    done < "$src"
+    done < <(_audit_store_filter_valid "$src")
 }
 
 # audit_store_export [src] -> append canonical audit lines to RUNNER_AUDIT_STORE.
