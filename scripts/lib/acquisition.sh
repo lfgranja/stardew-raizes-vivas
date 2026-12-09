@@ -190,7 +190,8 @@ acquisition_fetch_asset() {
         chmod 600 "$tmpcfg" 2>/dev/null || true
         local http_code=0
         if [[ -n "$url" ]]; then
-            http_code="$(curl --config "$tmpcfg" -o "$part" -w "%{http_code}" "$url" 2>/dev/null || echo "000")"
+            http_code="$(curl --config "$tmpcfg" -o "$part" -w "%{http_code}" "$url" 2>/dev/null || true)"
+            [[ -n "$http_code" ]] || http_code="000"
         else
             # no URL provided; cannot download in generic case - but tests may call
             printf '' > "$part"

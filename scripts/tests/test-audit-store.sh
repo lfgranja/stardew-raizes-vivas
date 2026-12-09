@@ -86,17 +86,24 @@ sys.exit(0 if ok else 1)
 PY
 then pass "audit line after reassignment lands in new RUNNER_LOG_DIR"; else fail "audit line after reassignment lands in new RUNNER_LOG_DIR" "new dir audit line missing or mismatched"; fi
 
-# (c) audit_store_export with RUNNER_AUDIT_STORE unset/empty is a no-op
+# (c) audit_store_export with RUNNER_AUDIT_STORE unset/empty is a no-op.
+# Non-vacuous: a sentinel dest file (the path a mistaken export would write
+# to) must stay byte-identical, and no new file may appear in the sandbox.
 unset RUNNER_AUDIT_STORE 2>/dev/null || true
 unset_dest="$HARNESS_SANDBOX/store-unset.jsonl"
+printf 'sentinel-unset\n' > "$unset_dest"
+unset_dest_sum_before="$(sha256sum -- "$unset_dest" | awk '{print $1}')"
+unset_files_before="$(find "$HARNESS_SANDBOX" -type f | wc -l | tr -d ' ')"
 call_runner_func audit_store_export "$audit_file_a"
 assert_fn_code 0 "audit_store_export with unset RUNNER_AUDIT_STORE exits 0"
-assert_file_absent "$unset_dest" "audit_store_export with unset RUNNER_AUDIT_STORE creates no dest file"
+assert_eq "$unset_dest_sum_before" "$(sha256sum -- "$unset_dest" | awk '{print $1}')" "unset RUNNER_AUDIT_STORE leaves sentinel dest byte-identical"
+assert_eq "$unset_files_before" "$(find "$HARNESS_SANDBOX" -type f | wc -l | tr -d ' ')" "unset RUNNER_AUDIT_STORE creates no new files"
 
 RUNNER_AUDIT_STORE=""
 call_runner_func audit_store_export "$audit_file_a"
 assert_fn_code 0 "audit_store_export with empty RUNNER_AUDIT_STORE exits 0"
-assert_file_absent "$unset_dest" "audit_store_export with empty RUNNER_AUDIT_STORE creates no dest file"
+assert_eq "$unset_dest_sum_before" "$(sha256sum -- "$unset_dest" | awk '{print $1}')" "empty RUNNER_AUDIT_STORE leaves sentinel dest byte-identical"
+assert_eq "$unset_files_before" "$(find "$HARNESS_SANDBOX" -type f | wc -l | tr -d ' ')" "empty RUNNER_AUDIT_STORE creates no new files"
 unset RUNNER_AUDIT_STORE 2>/dev/null || true
 
 # (d) path dest: lines exported, second run dedupes
@@ -111,12 +118,32 @@ call_runner_func audit_store_export "$audit_file_a"
 assert_fn_code 0 "audit_store_export second run to path dest exits 0"
 assert_eq "$path_dest_count" "$(audit_line_count "$path_dest")" "audit_store_export second run dedupes (line count unchanged)"
 
-# (e) https dest: warn-and-succeed no-op, no local dest file
-https_local_dest="$HARNESS_SANDBOX/https-store.jsonl"
+# (e) https dest: warn-and-succeed no-op, no local dest file.
+# Non-vacuous: assert the captured warning (call_runner_func merges stderr
+# into RUNNER_FN_OUT) and that the sandbox tree gains no new file.
+https_files_before="$(find "$HARNESS_SANDBOX" -type f | wc -l | tr -d ' ')"
 RUNNER_AUDIT_STORE="https://audit-store.example.invalid/audit.jsonl"
 call_runner_func audit_store_export "$audit_file_a"
 assert_fn_code 0 "audit_store_export with https RUNNER_AUDIT_STORE exits 0"
-assert_file_absent "$https_local_dest" "audit_store_export with https dest creates no local dest file"
+case "$RUNNER_FN_OUT" in
+    *"https URL; skipping export"*) pass "audit_store_export with https dest warns and skips" ;;
+    *) fail "audit_store_export with https dest warns and skips" "captured output missing https warning: $RUNNER_FN_OUT" ;;
+esac
+assert_eq "$https_files_before" "$(find "$HARNESS_SANDBOX" -type f | wc -l | tr -d ' ')" "audit_store_export with https dest creates no local file"
+unset RUNNER_AUDIT_STORE 2>/dev/null || true
+
+# (f) export filters status-less/malformed lines: consumer treats a missing
+# or non-integer status as malformed whole-store failure.
+filtered_src="$HARNESS_SANDBOX/audit-filtered-src.jsonl"
+printf '%s\n' '{"action":"retention_deleted","outcome":"completed"}' '{"action":"acquisition_token_rejected","outcome":"failure","status":403}' '{"action":"acquisition_token_rejected","outcome":"failure","status":"403"}' > "$filtered_src"
+filtered_dest="$HARNESS_SANDBOX/audit-store-filtered/store.jsonl"
+RUNNER_AUDIT_STORE="$filtered_dest"
+call_runner_func audit_store_export "$filtered_src"
+assert_fn_code 0 "audit_store_export with mixed-status source exits 0"
+assert_eq "1" "$(audit_line_count "$filtered_dest")" "dest receives only the integer-status line"
+assert_contains_file "$filtered_dest" '"status":403' "dest contains the status=403 line"
+if grep -Fq -- 'retention_deleted' "$filtered_dest" 2>/dev/null; then fail "dest excludes status-less line" "status-less line present in dest"; else pass "dest excludes status-less line"; fi
+if grep -Fq -- '"status":"403"' "$filtered_dest" 2>/dev/null; then fail "dest excludes non-integer status line" "string-status line present in dest"; else pass "dest excludes non-integer status line"; fi
 unset RUNNER_AUDIT_STORE 2>/dev/null || true
 
 finish_tests

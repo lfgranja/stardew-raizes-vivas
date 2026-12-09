@@ -91,6 +91,7 @@ for arg in "$@"; do
 done
 if [[ -n "$out" ]]; then printf 'unauthorized' > "$out"; fi
 printf '401'
+exit 22
 EOF
 chmod +x "$fake_bin/curl"
 acq_audit_dir="$HARNESS_SANDBOX/acquisition-audit"

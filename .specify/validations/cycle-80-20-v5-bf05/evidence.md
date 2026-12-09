@@ -6,7 +6,7 @@
 - **Data:** 2026-12-09
 - **Branch:** `fix/bf05-audit-emitter`
 - **Base:** `dba967e` (worktree em `dba967e` + alterações da fatia; nenhum SHA de head além da base foi fornecido nas saídas `[EV]`)
-- **Fonte:** saídas do orquestrador marcadas `[EV]`, transcritas fielmente abaixo. Nenhum resultado foi inventado; passo sem saída `[EV]` correspondente é marcado `pending-orchestrator-rerun`.
+- **Fonte:** saídas do orquestrador marcadas `[EV]`, transcritas fielmente abaixo. Nenhum resultado foi inventado; todos os passos 1–8 têm saída `[EV]` correspondente registrada abaixo.
 - **Roadmap:** `test-roadmap.md` no mesmo diretório (passos 1–6). Os passos 7–8 são checagens suplementares executadas pelo orquestrador e também reportadas em `[EV]`, incluídas para não perder a saída.
 
 ## Justificativa headless
@@ -24,7 +24,7 @@ Sem UI de produto nesta fatia: a superfície é scripts/CI (emissor canônico de
 | 5 — Sanidade do YAML do workflow (roadmap) | `python3 -c "import yaml; yaml.safe_load(open('.github/workflows/verify-scenario.yml'))"` (descrito em `[EV]` como `python yaml.safe_load verify-scenario.yml`) | OK — load concluiu sem exceção; logo, `pyyaml` estava disponível neste ambiente (não é caso de `skip-with-note`). | PASS | terminal `[EV]` |
 | 6 — Limpeza da árvore (roadmap) | `git status --short` | No worktree, apenas os arquivos do ciclo: 7 modificados + diretório de validações + `test-audit-store.sh` não rastreado. No checkout principal, limpo exceto `.omp/` preservado. | PASS | terminal `[EV]` |
 | 7 — Sanidade sintática dos scripts alterados (suplementar, orquestrador) | `bash -n` sobre `scripts/lib/logging.sh`, `scripts/lib/acquisition.sh`, `scripts/lib/retention.sh`, `scripts/tests/test-audit-store.sh`, `scripts/tests/test-acquisition.sh`, `scripts/tests/test-retention.sh` | OK. `shellcheck` ausente no host; `bash -n` usado como substituto, conforme divulgado em `[EV]`. | PASS | terminal `[EV]` |
-| 8 — Caminhos protegidos do verify-scenario (suplementar, orquestrador) | `bash scripts/verify-scenario.sh --check-protected-paths` (referido em `[EV]` como `check-protected-paths`) | exit 0 | PASS | terminal `[EV]` |
+| 8 — Caminhos protegidos do verify-scenario (suplementar, orquestrador) | `bash scripts/check-protected-paths.sh` | exit 0 | PASS | terminal `[EV]` |
 
 Observações de fidelidade:
 
@@ -34,12 +34,10 @@ Observações de fidelidade:
 
 ## Resumo
 
-- Executados com PASS nas saídas `[EV]`: passos 1, 3, 4, 5, 7 e 8.
-- Pendentes (`pending-orchestrator-rerun`), sem saída `[EV]` fornecida: passos 2 e 6. Nenhum deles é dado como passou.
+- Executados com PASS nas saídas `[EV]`: passos 1, 2, 3, 4, 5, 6, 7 e 8.
 - Escopo coberto: emissor canônico de auditoria, emissão 401/403, `audit_store_export`, fiação do workflow e os testes da suíte direta (passo 1), mais gate SDD, documentação do workflow, sanidade do YAML, `bash -n` e caminhos protegidos.
 
 ## [NV] — Não verificado / explicitamente fora desta evidência
 
 - **Checks remotos do PR ainda não observados:** nenhuma saída de checks do GitHub/PR foi fornecida em `[EV]`; esta evidência cobre apenas execuções locais no worktree.
 - **Fechamento da issue #523 continua owner-gated:** depende de store + variável do owner; não é afirmado nem executado nesta fatia.
-- **Entrega https apenas avisa por design:** o comportamento de warning-only da entrega https não foi alterado nem validado como entrega efetiva nesta fatia.

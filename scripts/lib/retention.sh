@@ -136,6 +136,12 @@ _audit_store_export_append() {
     local src="$1" dest="$2" line
     while IFS= read -r line || [[ -n "$line" ]]; do
         [[ -z "$line" ]] && continue
+        # Consumer contract (security-aggregation.yml): a line with a missing
+        # or non-integer "status" makes the whole store malformed. Retention
+        # events carry no status, so skip status-less/malformed lines here.
+        if ! printf '%s\n' "$line" | grep -Eq '"status":[[:space:]]*-?[0-9]+'; then
+            continue
+        fi
         if ! grep -Fxq -- "$line" "$dest" 2>/dev/null; then
             printf '%s\n' "$line" >> "$dest"
         fi

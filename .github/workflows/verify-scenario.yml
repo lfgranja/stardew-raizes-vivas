@@ -134,7 +134,9 @@ jobs:
           RUNNER_LOG_DIR: ${{ runner.temp }}/runner-log
         run: |
           set -euo pipefail
+          source scripts/lib/logging.sh
           source scripts/lib/retention.sh
+          audit_event outcome=completed resource=verify-scenario status=200
           audit_store_export
 
       - name: Upload audit log
