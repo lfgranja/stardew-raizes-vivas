@@ -2,134 +2,153 @@
 
 ## Project Overview
 
-**Living Roots** (`lfgranja.LivingRoots`) is a Stardew Valley SMAPI mod — an "agroecological expansion pack" in C#/.NET 6. It adds a per-tile **soil-health** stat (0–100) on tilled soil with color overlays/tooltips/hoe feedback, craftable **compost** and a multi-day **composting bin** (Empty → Processing → Ready), **mulch**, seasonal decay, a Joja **agrochemical** tradeoff (−10 health), and open-pollinated **crioulo/heirloom** parsnip seeds with saved-seed-per-harvest. Soil health also drives harvest quality and crop growth through Harmony seams.
+**Living Roots** (`lfgranja.LivingRoots`, Stardew Valley 1.6 / SMAPI 4.x, `manifest.json`: `MinimumApiVersion` 4.4.0, `MinimumGameVersion` 1.6.14) is an agroecological expansion: per-tile **soil health** (0–100), craftable **compost**, a multi-day **composting bin**, **mulch**, seasonal decay, a Joja **agrochemical** tradeoff, and open-pollinated **crioulo/heirloom** seeds with saved-seed-per-harvest. Soil health drives harvest quality and crop growth through Harmony seams.
 
-Multiplayer is first-class (constitution v2.0.0, Principle VI): farm state is host-authoritative and farm-scoped; single-player is the degenerate case. Deliberate domain vocabulary: `SoilHealth`, `Compost`, `LivingSoil`, `HeirloomSeed`, `CompanionPlanting`.
+Multiplayer is first-class: farm state is **host-authoritative** and farm-scoped; single-player is the degenerate case. Domain vocabulary is deliberate: `SoilHealth`, `Compost`, `LivingSoil`, `HeirloomSeed`, `CompanionPlanting`.
 
-Two facts that drive most logic and are easy to get wrong:
-- **Unknown soil is `float.NaN`, not 0.** A real 0 is a "Poor" reading. Sparse caches omit default/0 entries; `TryGetSoilHealth` returns false for absent tiles.
-- **Health bands are half-open: Poor [0,31), Moderate [31,71), Healthy [71,100]**; NaN/Inf → Unknown. Older 0–10 / 34-67 / 30-70 docs are superseded.
-
-The solution has 4 projects: `LivingRoots` (the mod), `LivingRoots.Tests` (the **only** test project), `LivingRoots.Verification` and `LivingRoots.Verification.Runner` (build-only headless verification tooling, no test SDK).
+Two facts drive most logic:
+- **Unknown soil is `float.NaN`, not 0.** A real 0 is a measured "Poor" reading. Sparse caches omit default/0 entries on save; `TryGetSoilHealth` returns false for absent tiles, while `GetSoilHealth` returns NaN for absent and `0f` for an *invalid* tile query (`SoilHealthService.cs`). Never collapse unknown to zero except at explicit producer baselines: compost NaN→0, agrochemical/heirloom NaN→100 (`HeirloomSoilMath.ResolveBaseline`).
+- **Health bands are half-open**: Poor `[0,31)`, Moderate `[31,71)`, Healthy `[71,100]`; NaN/Inf → Unknown (`Domain/Visualization/HealthCategory.cs`, edges `ModConstants.PoorModerateBandEdge=31f` / `ModerateHealthyBandEdge=71f` in `Constants.cs`). Older 0–10 / 34–67 / 30–70 / `[67,100]` docs are superseded.
 
 ## Architecture & Data Flow
 
-Strict layering, enforced by `Architecture/DomainLayeringTests.cs`:
-- `Domain/` — framework-free contracts + pure rules (no `using StardewModdingAPI` anywhere).
-- `Services/` — application implementations + SMAPI persistence.
-- `Controllers/ModController.cs` — all SMAPI event handlers.
-- `LivingRoots/ModEntry.cs` — **sole composition root**; the only place services are constructed (`WireCompositionRoot`). All dependencies flow in via C# primary constructors. Fail closed on null deps — never `?? new` a second lock registry or service.
+Strict layering:
 
-**Typical request flow** (right-click with compost/mulch/bin/agrochemical): `ModController.OnButtonPressed` → `TryApplyCompostWithLock` acquires a per-tile `IHostAtomicLockService` lock → `ICompostApplicationService.TryApplyCompost` → release in `finally` → host-only `BroadcastSoilHealthSnapshotIfHost()`. Refusals are translation keys localized via `TranslateRefusalMessage` then shown with `Game1.showRedMessage`. Held items always come from the single `IPlayerProvider.CurrentItem` source.
+| Layer | Rule |
+|---|---|
+| `LivingRoots/Domain/` | Framework-free contracts + pure rules. No `using StardewModdingAPI` or `using StardewValley` anywhere; fully-qualified `StardewValley.Item`/`GameLocation`/`Farmer` references in contracts are permitted (the *usings* are what `Architecture/DomainLayeringTests.cs` forbids). Nested `Domain/AGENTS.md` forbids SMAPI. Its header and `DomainLayeringTests.cs` header are outdated (they list 3 already-migrated files as violators; `grep "using Stardew" LivingRoots/Domain/` is empty today so the test is green — update headers when touching them). `Domain/Visualization/AGENTS.md` still says Healthy `[67,100]` — wrong, code is `[71,100]`. |
+| `LivingRoots/Services/` | Application implementations + SMAPI persistence and providers. Nested `Services/AGENTS.md` documents local rules. |
+| `LivingRoots/Controllers/ModController.cs` | All SMAPI event handlers, `_state` machine, host locks, MP sync, input/rendering. |
+| `LivingRoots/ModEntry.cs` | **Sole composition root**; only production site of `new ModController(...)` in `WireCompositionRoot`. `Entry` swallows wiring failures — missing services degrade fail-closed, not crash. |
 
-**Persistence:** `SoilHealthService.SetSoilHealth` mutates the cache under `_lock`, then snapshots/locks out before logging and raising `OnTileHealthChanged` (wired to `visualizationService.InvalidateCache()`). `IModDataService.SaveData` writes `"data/{sanitized}.json"` via SMAPI's `WriteJsonFile`; keys go through `SanitizePathSegments` → domain path-validation adapters. Same snapshot-then-IO pattern in `CompostingBinService`, `MulchApplicationService`.
+- **DI / fail-closed**: constructor injection via C# primary constructors. Required deps use `?? throw new ArgumentNullException(...)`; optional deps fail closed (compost/agrochemical/bin refuse with a conflict translation key when lock/service missing). Never `?? new` a second lock registry — one `HostAtomicLockService` is created in `WireCompositionRoot` and passed everywhere.
+- **Right-click flow** (`ModController.OnButtonPressed`): held item always from the single `IPlayerProvider.CurrentItem` → `TryApplyCompostWithLock` / `TryApplyAgrochemicalWithLock` / `TryInteractWithBin` (mulch: `MulchApplicationService.TryApplyMulch`; bin placement/dislodge) → host-only gate where relevant → acquire per-tile `IHostAtomicLockService` lock → service call → `finally ReleaseLock` → host-only `BroadcastSoilHealthSnapshotIfHost()`. Refusals are translation keys localized via `TranslateRefusalMessage` then shown with `Game1.showRedMessage`. Bin: `Empty+item → AddWaste+Stack--`; `Ready → CollectCompost`.
+- **Persistence**: `SoilHealthService.SetSoilHealth` mutates the cache under `_lock`, then snapshots and leaves the lock before logging, `OnTileHealthChanged` (→ `visualizationService.InvalidateCache()`), and I/O. `IModDataService.SaveData` (`ModDataService`) writes `data/{sanitized}.json` via SMAPI's `WriteJsonFile`; keys (`soil_health_data_{saveId}`, `composting_bins_{saveId}`, `mulch_state_{saveId}`) go through domain path-validation adapters. Same snapshot-then-IO pattern in `CompostingBinService` and `MulchApplicationService` (the latter builds save state inside its lock, but does no I/O there). Sparse-drop rule: near-zero values are dropped on save/load; explicit `0f` is kept at runtime but dropped on save.
+- **Day lifecycle** (host): `SaveLoaded → LoadData` (soil + bin + viz resume); `DayStarted → bin.ProcessDayStart + soilDecay.ProcessDayStart → broadcast`; `DayEnding → ApplySoilGrowthModifier` (idempotent per location/day); `Saving → pause viz + SaveData`.
+- **Multiplayer**: host broadcasts a `SoilHealthSync` snapshot on `DayStarted`, after successful compost, and after heirloom writes. `SoilHealthSync.Apply` (`Domain/SoilHealthSync.cs`) rejects other save IDs ("host wins, never across saves"); farmhands never mutate shared soil locally. Farmhand heirloom plant/harvest requests (`HeirloomPlantBonusRequest`/`HeirloomHarvestBonusRequest`) go through `HandleHeirloomBonusRequest` (validated: farm/Greenhouse, HoeDirt, crop seed id; deduped cap 256, cleared wholesale on overflow; host-locked; pure `HeirloomSoilMath`).
+- **Two distinct locks — do not conflate**: the `_state` bit-flag guard (`EventsRegistered=1 … OnDayStarted=128`, `Volatile.Read` / `Interlocked.CompareExchange/Or/And`) protects controller registration/dispatch/disposal state; `IHostAtomicLockService` is a gameplay per-tile/per-machine first-wins lock (same-farmer reentrant, other farmer refused, released by holder only). Only intentional `unchecked(...)` is the flag-clear in `ModController`.
+- **Harmony seams**: `HarvestPatches` (`Crop.harvest`, prefix+postfix via `Initialize`/`InitializeHeirloomRules`) and `HeirloomPatches` (`HoeDirt.plant` postfix), wired by `Initialize(...)` from the composition root (`RegisterHarmonyPatch`). Patch bodies always try/catch and log via `PatchTraceLog` (exception type + HResult only); they never throw into the game. Asset edits (recipes/items/crops/shops/machines) go through `ModEntry.OnAssetRequested`; textures via `e.LoadFromModFile` — no Content Patcher dependency.
+- **Error/async patterns**: log a generic Error/Warn line plus a Trace line carrying only `ex.GetType().FullName` and `HResult` (`0x{X8}`); never log raw exception messages, stack traces, or full paths. No `.Result`/`.Wait()` in mod source is guarded by `ConcurrencyInvariantsTests.ModController_NoResultOrWaitInSource` (`LivingRoots.Tests/ConcurrencyInvariantsTests.cs`), which scans only `LivingRoots/Controllers/ModController.cs` for `.Result` and `.Wait()` and does not check `async`; `TaskAwaitingTest` demonstrates observed/unobserved task exceptions, not a source scan. Keep `lock` bodies short and do I/O, logging, and callbacks outside them.
 
-**Multiplayer:** host broadcasts on `DayStarted`, after successful compost, and after heirloom writes; `SoilHealthSync.Apply` rejects other save IDs ("host wins, never across saves"), farmhands never mutate shared soil locally. Farmhand heirloom plant/harvest requests go to `ModController.HandleHeirloomBonusRequest` — validated, deduped (cap 256), host-locked, computed by pure `HeirloomSoilMath`, then broadcast.
-
-**Two distinct locks — do not conflate:** the atomic `_state` bit-flag guard (`ExecuteWithConcurrencyGuard`, re-entrancy/double-dispatch protection via `Volatile.Read`/`Interlocked.CompareExchange`) and the gameplay `IHostAtomicLockService` per-tile/per-machine first-wins lock.
-
-**Harmony seams:** `HarvestPatches` (`Crop.harvest` prefix/postfix) and `HeirloomPatches` (`HoeDirt.plant` postfix). Patch classes are static, `Initialize(...)`-wired from the composition root; bodies are always try/catch + `PatchTraceLog.Log` and never throw into the game.
-
-**Content injection:** `ModEntry.OnAssetRequested` edits `Data/CraftingRecipes`, `Data/Objects`, `Data/Crops`, `Data/Shops` and registers named textures. `GetApi()` returns the stable `LivingRootsModApi` consumed by the verification mod.
+```mermaid
+flowchart LR
+  SMAPI --> ModEntry[ModEntry.WireCompositionRoot]
+  ModEntry --> ModController
+  ModEntry --> Services[SoilHealth / Bin / Compost / Mulch / Agrochem]
+  ModEntry --> Harmony[Harvest + Heirloom patches]
+  ModController -->|host only| Broadcast[SoilHealthSync snapshot]
+  Broadcast --> FarmhandApply[SoilHealthSync.Apply]
+  Farmhand -->|heirloom request| ModController
+```
 
 ## Key Directories
 
 | Path | Purpose |
 |---|---|
-| `LivingRoots/` | Mod source. `ModEntry.cs` (entry/composition), `Constants.cs`, `Controllers/`, `Domain/`, `Services/`, `Patches/`, `i18n/`, `manifest.json`. |
-| `LivingRoots/Domain/` | Contracts + pure logic at root (`ISoilHealthService.cs`, `SoilHealthSync.cs`, `HeirloomIdentity.cs`); `Interfaces/` (~11 contracts), `Models/` (persistence DTOs), `Services/` (pure math/rules), `Visualization/` (render DTOs). Not everything lives in a subfolder — check root first. |
-| `LivingRoots/Services/` | Application services (`SoilHealthService`, `CompostingBinService`, `ModDataService`, providers, security adapters); `Visualization/` holds XNA renderers. |
-| `LivingRoots/Controllers/`, `Patches/` | `ModController.cs` (~3.7k lines — use symbol names, not line guesses); Harmony seams. |
-| `LivingRoots/i18n/` | `default.json`, `en.json`, `pt.json` only — all player-facing strings ship in all three. |
-| `LivingRoots.Tests/` | xUnit tests: root files + subfolders (`Invariants/`, `Architecture/`, `Verification/`, `HarvestQuality/`, `Fixtures/`, `Stubs/`). |
-| `LivingRoots.Verification/`, `LivingRoots.Verification.Runner/` | Dev/CI-only in-game mod + headless CLI. Reach production only via `ILivingRootsModApi` — do not edit for gameplay changes. |
-| `scripts/` | `tests/` (bash smoke suite), `lib/` (runner libs), `quality-gate/` (Python gate), `ci/`, top-level gates (`release-gate.sh`, `verify-scenario.sh`). |
-| `specs/`, `.specify/` | Feature specs `NNN-slug/` and SDD tooling/constitution/assessments/validations/releases. |
-| `docs/` | `quality-gate.md`, verification playbooks, ADRs, governance manifests. |
-| `.archify/*/` | Generated architecture/workflow diagrams (never hand-edit HTML; regenerate with `finalize`). |
+| `LivingRoots/` | Mod source: `ModEntry.cs`, `Constants.cs` (class `ModConstants`), `Controllers/`, `Domain/` (contracts at root + `Interfaces/`, `Models/`, `Services/`, `Visualization/`), `Services/` (+ `Visualization/` renderers), `Patches/`, `i18n/`, `manifest.json`. Not everything is in a subfolder — check the root first. Nested `AGENTS.md` files exist in `LivingRoots/`, `Domain/`, `Services/`, `Controllers/` — some event/file lists drift from code; code is truth. |
+| `LivingRoots.Tests/` | xUnit tests: root files plus `Invariants/`, `Architecture/`, `Verification/`, `HarvestQuality/`, `Fixtures/`, `Stubs/`. The only project with a test SDK. |
+| `LivingRoots.Verification/`, `LivingRoots.Verification.Runner/` | Dev/CI-only in-game mod and headless CLI; reach production only via `ILivingRootsModApi` (`LivingRootsModApi.Bind*`). Build-only, no test SDK; their tests live in `LivingRoots.Tests/Verification/`. |
+| `scripts/` | `tests/` (bash smoke suite), `lib/` (runner libs: `evidence.sh`, `signals.sh`, `promotion.sh`, `verdict.sh`), `quality-gate/` (Python gate), `ci/` (`sdd-gate.py`, `aggregate-gate.sh`, `i18n-parity-check.py`), `release-gate.sh`, `verify-scenario.sh`, `check-protected-paths.sh`. |
+| `specs/`, `.specify/` | Feature specs `NNN-slug/` and SDD tooling, constitution (`memory/constitution.md`), assessments, validations, releases, leases (`queue/concurrency.jsonl`), state (`memory/STATE.md`). |
+| `docs/` | `quality-gate.md`, verification playbooks (`human-verification-playbook.md`), `VERIFICATION_PROTOCOL.md` (repo root), governance manifests/zones, ADRs. |
+| `.archify/*/` | Generated diagrams — never hand-edit HTML; regenerate with `archify finalize`. |
 
 ## Development Commands
 
 ```bash
-# Build (GamePath must hold game assemblies; -m:1 avoids host SIGABRT under memory pressure)
-dotnet build Stardew-LivingRoots.sln --configuration Release -m:1
-# On another host: GamePath=/path/to/assemblies dotnet build ...  (or restore builddeps zip into .gamepath/)
+# Build (GamePath must hold game assemblies; -m:1 limits MSBuild parallelism, not xUnit)
+GamePath=/home/luis/stardew-assemblies dotnet build Stardew-LivingRoots.sln --configuration Release -m:1
 
 # Test (only LivingRoots.Tests has a test SDK)
-dotnet test Stardew-LivingRoots.sln --configuration Release -m:1
-dotnet test Stardew-LivingRoots.sln --configuration Release -m:1 --filter "FullyQualifiedName~SoilHealthServiceTests"
+GamePath=/home/luis/stardew-assemblies dotnet test Stardew-LivingRoots.sln --configuration Release -m:1
+GamePath=/home/luis/stardew-assemblies dotnet test Stardew-LivingRoots.sln -c Release --filter "FullyQualifiedName~SoilHealthServiceTests"
 
-# Format / restore (locked restore is a hard gate)
+# Format / restore
 dotnet format Stardew-LivingRoots.sln --verify-no-changes
-dotnet restore --locked-mode
+dotnet restore --locked-mode   # hard gate in release-gate/code-style/quality-gate; build_and_test.yml uses plain restore
 
-# Launch-free smoke suite (an all-skipped file reports SKIP, never PASS)
+# Launch-free smoke (integration is opt-out: unset SMOKE_SKIP_INTEGRATION may attempt a real launch)
 SMOKE_SKIP_INTEGRATION=1 scripts/tests/run-all.sh
-scripts/tests/run-all.sh test-cli.sh        # bare-name selection
+scripts/tests/run-all.sh test-cli.sh          # one smoke file; RUN_ALL_FILE_TIMEOUT_SECS overrides per-file deadline (default 2700)
 
-# Real-game Gate 3 verification (headless SMAPI under Xvfb)
+# Authoritative local release gate (7 steps; exits 3 dirty, 4 missing GamePath, 11–17 step failures, 64 usage)
+GamePath=/home/luis/stardew-assemblies scripts/release-gate.sh          # --allow-dirty for diagnostics
+
+# Cheap governance / quality checks
+python3 scripts/ci/sdd-gate.py
+bash scripts/ci/aggregate-gate.sh
+PYTHONPATH=scripts/quality-gate python -m pytest scripts/quality-gate/tests -q
+./scripts/verify-scenario.sh --check-docs     # release-gate step 6 (exit 16; drift=21, marker error=14)
+./scripts/check-protected-paths.sh            # release-gate step 7 (secret/game-assembly tracking guard)
+
+# Real SMAPI Gate 3 (human/owner-only for E attestation)
 ./scripts/verify-scenario.sh --scenario specs/004-playable-compost-loop/scenarios/compost-growth-hardening.scenario.json \
   --no-acquire --game-path "$HOME/.local/share/Steam/steamapps/common/Stardew Valley" --skip-build
-./scripts/verify-scenario.sh --verify-bundle evidence-bundle-run-<id>   # offline verification
-./scripts/verify-scenario.sh --check-docs                              # GATE3 marker check
 
-# Authoritative local release gate (7 steps; no game launch, no Gate 3)
-GamePath=/path/to/assemblies scripts/release-gate.sh
+# PR verification
+gh pr checks <n> --watch --interval 30
 ```
 
-`-m:1` limits **MSBuild** node parallelism (a swap-exhausted host hit `SIGABRT` / `MSB4166` on parallel Release builds) — it is not xUnit parallelism.
+`STARDEW_GAME_PATH` overrides the bundle path **only in the shell scripts** (`scripts/release-gate.sh`, `scripts/verify-scenario.sh`, `scripts/lib/preflight.sh`: `GAME_PATH="${GamePath:-${STARDEW_GAME_PATH:-}}"`, runner precedence `RUNNER_GAME_PATH → STARDEW_GAME_PATH`); direct `dotnet build|test` commands take the MSBuild property `GamePath=...` (csproj default is host-specific). `/home/luis/stardew-assemblies` is the known local bundle. `-m:1` exists because a swap-exhausted host hit `SIGABRT`/`MSB4166` on parallel Release builds; `release-gate.sh` also uses `--disable-build-servers`. Lefthook gotcha: pre-push runs a bare `dotnet test` (no `GamePath`/config).
 
 ## Code Conventions & Common Patterns
 
-- **Constructor injection only**; `ModEntry.WireCompositionRoot` is the sole `new` site. Required deps use `?? throw new ArgumentNullException(...)`; optional deps fail closed.
-- **Never log raw exception messages.** Log a generic Error/Warn line plus a Trace line carrying only `ex.GetType().FullName` and `HResult`. Sanitize any key before logging.
-- **Snapshot under lock, then do I/O / logging / callbacks outside the lock.** Keep `lock` bodies short.
-- **Sparse state:** never persist default/0 health; NaN means unknown. Never collapse unknown to zero except at explicit producer baselines (first compost, agrochemical/crioulo baseline = 100).
-- **Async-only I/O:** no `.Result` / `.Wait()` in mod source.
-- **Concurrency:** `Interlocked` / `Volatile` for the controller `_state`; `lock` for caches and dedupe maps; first-wins per-tile/machine locks.
-- **Style:** 4-space indent, LF, UTF-8, final newline; `dotnet_sort_system_directives_first=true`. **No expression-bodied methods** (`.editorconfig` is `silent`; `dotnet format --verify-no-changes` enforces it in gates). No `max_line_length` is configured — don't invent one. Overflow checking is on project-wide; the only `unchecked(...)` is the intentional `unchecked(~flag)` flag-clear in `ModController`.
-- **Strict analyzers:** `TreatWarningsAsErrors`, `EnforceCodeStyleInBuild`, `AnalysisLevel=6.0-recommended`. Suppressions require a rule ID + documented reason; blanket `NoWarn` / `nosemgrep` / `.semgrepignore` and root-level severity `none` are forbidden.
-- **Naming:** one subject per file, `{Subject}Tests.cs`; test methods `Method_Scenario_ExpectedResult`; spec/T numbers in comments (`T118`, `FR-009/A8`). No hard-coded magic numbers — all tunables/IDs/keys/bands live in `ModConstants` (`LivingRoots/Constants.cs`). Changing heirloom/agrochemical magnitudes means syncing Constants + all three locales + tests.
-- **i18n parity:** every player-facing string ships in `default`, `en`, `pt`; tests assert identical key sets.
-- **Commit process:** after each edit, `git add <file> && git commit -m "feat/fix/docs: <summary> — <file> — <why>"`. The `after_analyze` atomic-commit hook commits **everything staged** — run `git diff --cached --stat` first. Use targeted `git add`; never `git add -A` (repo root is full of gitignored artifacts). **Never hand-edit `GATE3:BEGIN`/`END` blocks** — runner-maintained.
-- **Stored handler fields** (`_onButtonPressedHandler`, etc.) let `Dispose` detach the exact delegate; don't convert them to method groups.
+- **Style**: 4-space indent, LF, UTF-8, final newline; `dotnet_sort_system_directives_first=true`. **No expression-bodied methods/constructors** — convention set at `:silent` severity in `.editorconfig` (`csharp_style_expression_bodied_methods = false:silent`); it is *not* analyzer/format-enforced, so don't claim a gate enforces it. No `max_line_length` is configured — don't invent one.
+- **Analyzers**: `TreatWarningsAsErrors`, `EnforceCodeStyleInBuild`, `AnalysisLevel=6.0-recommended` (deliberately pinned, not `latest`) via `Directory.Build.props`. Suppressions require a rule ID + documented reason (`#pragma warning disable S1144/CS9113/…` with comment); blanket `NoWarn`, `nosemgrep`, `.semgrepignore`, and root-level severity `none` are forbidden. No `NoWarn` exists in any csproj/props. `.trivyignore` is a narrow expiring `CVE-…` register with `Owner:`/`Justification:`/`Expiry:` (currently CVE-2017-11770, CVE-2018-8292, expiry 2027-02-28).
+- **Naming**: one subject per file, `{Subject}Tests.cs`; test methods `Method_Scenario_ExpectedResult` (e.g. `SetSoilHealth_ForAnyFloatValue_ObservedHealthWithinBounds`, `Decide_NaN_ReturnsUnknown`). Spec/task numbers in doc comments (`T118`, `FR-009/A8`), not test names. No hard-coded magic numbers — tunables/IDs/keys/bands live in `ModConstants` (`LivingRoots/Constants.cs`). Changing heirloom/agrochemical magnitudes means syncing `Constants.cs` + all three locales + hardcoded English fallbacks (`ModEntry`/`ModController.TranslateAgrochemicalMessage`) + tests.
+- **i18n parity**: every player-facing string ships in `default`, `en`, `pt`; tests (`HeirloomI18nTests`, `AgrochemicalContentParityTests`) and `scripts/ci/i18n-parity-check.py` assert identical key sets. Refusal keys live in `Constants.cs`, values in `i18n/*.json` — **exception**: mulch message keys are hardcoded literals in `MulchApplicationService.cs`.
+- **State**: sparse cache, NaN = unknown (see Project Overview). Snapshot under lock, then I/O/logging/callbacks outside the lock. Event handlers are stored in fields so `Dispose`/`UnregisterEvents` detaches the exact delegate — no anonymous/method-group subscriptions that leak.
+- **Concurrency**: `Interlocked`/`Volatile` for `_state`; `lock` for caches/dedupe maps; first-wins per-tile locks.
+- **Git / governance**: commit with targeted `git add <file> && git commit -m "feat/fix/docs: <summary> — <file> — <why>"`. **Never `git add -A`** (repo root is full of gitignored artifacts); the `after_analyze` hook commits everything staged — check `git diff --cached --stat` first. Never force-push, enable auto-merge, simulate approval, tag/release, or hand-edit `GATE3:BEGIN`/`END` blocks (runner-maintained by `promotion.sh`). Append-only history: `STATE.md`, `specs/024-pilha-escalonamentos-nivel5/registry/escalations.yaml`, `docs/PROGRESSO.md` (never delete records; escalations advance `triado → resolvido/fechado/escalado-swe`). Claim paths in `.specify/queue/concurrency.jsonl` (`ts`, `session_id`, `branch`, `worktree`, `paths_claimed[]`, `status`, heartbeat) before editing. `sdd-gate` also requires every numbered `specs/<NNN-slug>/spec.md` to have `.specify/validations/<slug>/validate.md` (containing `approved|aprovado|pass`) **and** `.specify/releases/<slug>/release.md`.
+- **External writing**: PR bodies/comments and escalations must be didactic, with explicit URLs and `[EV]` (verified live) / `[NV]` (not verified) / `[INF]` (inference) labels; remote/CI claims stay `[NV]` unless checked live. Never paste credentials.
 
 ## Important Files
 
 | Path | Role |
 |---|---|
-| `LivingRoots/ModEntry.cs` | Entry point, composition root, asset edits, Harmony setup, `GetApi`, disposal (`Entry` swallows wiring failures — missing services degrade to fail-closed, not crash). |
-| `LivingRoots/Constants.cs` | `ModConstants` — all tunables, IDs, i18n keys, band edges, MP message types. (Nested AGENTS.md wrongly calls it `ModConstants.cs`.) |
-| `LivingRoots/Controllers/ModController.cs` | Event orchestration, `_state` machine, host locks, MP sync, input/rendering, console command `lr_version`. |
-| `LivingRoots/Services/SoilHealthService.cs`, `ModDataService.cs` | Soil cache + sparse persistence; JSON persistence + path sanitization. |
-| `LivingRoots/Domain/SoilHealthSync.cs`, `HeirloomIdentity.cs`, `Services/HeirloomSoilMath.cs`, `Visualization/HealthCategory.cs` | Pure MP envelope/rules, crioulo identity/write math, category classification. |
+| `LivingRoots/ModEntry.cs` | Entry point, composition root (`WireCompositionRoot`), asset edits, Harmony setup, `GetApi` (stable `LivingRootsModApi`), disposal. |
+| `LivingRoots/Constants.cs` | `ModConstants` — tunables, IDs, i18n keys, band edges, MP message types. |
+| `LivingRoots/manifest.json` | SMAPI manifest (`lfgranja.LivingRoots`, MinApi 4.4.0, MinGame 1.6.14). |
+| `LivingRoots/Controllers/ModController.cs` | Event orchestration, `_state`, host locks, MP sync, input/rendering, console command `lr_version`. Consult `docs/governance/brownfield-zones.md` before changing (red zone). |
+| `LivingRoots/Services/{SoilHealthService,ModDataService}.cs` | Soil cache + sparse persistence; JSON persistence + path sanitization (`SaveData` rethrows, `LoadData` returns null). |
+| `LivingRoots/Services/{CompostingBinService,CompostApplicationService,MulchApplicationService,AgrochemicalApplicationService,HostAtomicLockService}.cs` | Bin lifecycle (`Empty→Processing→Ready`), application services, single shared tile-lock registry. |
+| `LivingRoots/Domain/{SoilHealthSync,HeirloomIdentity}.cs`, `Domain/Services/{HeirloomSoilMath,HarvestQualityService}.cs`, `Domain/Visualization/HealthCategory.cs` | Pure MP envelope/rules, crioulo identity/write math, harvest-tier decisions, category classification. |
 | `LivingRoots/Patches/{HarvestPatches,HeirloomPatches,PatchTraceLog}.cs` | Harmony seams + never-throw trace logging. |
-| `LivingRoots/manifest.json`, `i18n/{default,en,pt}.json` | SMAPI metadata; three shipped locales. |
-| `Stardew-LivingRoots.sln`, `Directory.Build.props`, `.editorconfig` | Gate target; strict analyzer policy; formatting rules. |
-| `LivingRoots/LivingRoots.csproj` | net6.0, `EnableHarmony=true`, machine-specific `GamePath` default. |
-| `dotnet-tools.json` (repo **root**, not `.config/`) | Pins `dotnet-reportgenerator-globaltool` 5.5.12. |
-| `scripts/release-gate.sh`, `scripts/ci/aggregate-gate.sh` | 7-step local release gate; 4-step no-toolchain CI aggregate. |
-| `.specify/memory/constitution.md`, `VERIFICATION_PROTOCOL.md`, `docs/quality-gate.md` | Authoritative principles, Gate-3 doctrine, local gate guide. |
-| `specs/010-headless-verification-runner/contracts/evidence-bundle.schema.json` | Evidence-bundle contract (detached SHA-256 is the offline trust root). |
+| `LivingRoots/i18n/{default,en,pt}.json` | Localized player strings (identical key sets enforced). |
+| `Directory.Build.props`, `.editorconfig`, `Stardew-LivingRoots.sln` | Analyzer policy, formatting, solution (4 projects). |
+| `LivingRoots/LivingRoots.csproj`, `LivingRoots.Tests/LivingRoots.Tests.csproj` | GamePath/ModBuildConfig; net6 mod vs net10 test stack. Tests embed `../README.md` as a resource — README edits can break `ModEntryTests`. |
+| `dotnet-tools.json` (repo root, not `.config/`) | Pins `dotnet-reportgenerator-globaltool` 5.5.12. |
+| `scripts/release-gate.sh`, `scripts/ci/aggregate-gate.sh` | 7-step local gate (exit 11–17 per step); 4-step no-toolchain CI aggregate (`sdd-gate`, exits 11–14). |
+| `.specify/memory/STATE.md`, `.specify/memory/constitution.md` | Durable resume state + non-negotiable principles (DDD, multiplayer-first, TDD). Don't "fix" blockers listed in STATE. |
+| `.specify/queue/concurrency.jsonl`, `specs/024-pilha-escalonamentos-nivel5/registry/escalations.yaml` | Path leases; SWE escalation queue. |
+| `VERIFICATION_PROTOCOL.md`, `docs/human-verification-playbook.md`, `docs/quality-gate.md`, `docs/governance/brownfield-zones.md` | Gate 3 protocol, human attestation flow, trust boundaries, red/yellow/green change zones. Read before touching verification or red-zone code. |
 
 ## Runtime/Tooling Preferences
 
-- **.NET:** no `global.json`; CI pins SDK **10.0.x** (verification workflow also installs 6.0.x); target framework `net6.0`, `LangVersion=latest`, `RollForward=Major`. Game assemblies come from private builddeps (`BUILDDEPS_TOKEN`); `GamePath` is mandatory for build/test/format.
-- **NuGet** via `dotnet` CLI, default feeds, no central package management; `packages.lock.json` + `dotnet restore --locked-mode` are hard gates. Key pins: `Pathoschild.Stardew.ModBuildConfig 4.4.0`, xUnit 2.9.2, Moq 4.20.72, FsCheck 2.16.6, coverlet 10.1.0, `Microsoft.Coyote` 1.7.11 (referenced but unused).
-- **Local tools:** `dotnet tool restore` then `dotnet reportgenerator ...` (manifest at root `dotnet-tools.json` — verify resolution in your shell). No `package.json`; `npx --yes jscpd@5.4.2` is used only by the duplication gate. Python 3.12 gate scripts run with `PYTHONPATH=scripts/quality-gate` (`semgrep==1.182.1` pinned in `requirements-ci.txt`).
-- **Hooks:** lefthook — pre-commit runs `dotnet format --verify-no-changes` + `bash -n`/shellcheck on staged scripts; pre-push runs `dotnet test` + smoke. Run `lefthook install` if hooks don't fire.
-- **CI trust boundary:** `sdd-gate` is the only required branch check on `dev` and runs with **no .NET toolchain and no secrets** — a green `sdd-gate` does not prove build/test/format. `build_and_test.yml` and `release.yml` are gated on `BUILDDEPS_ENABLED` + token; a red check saying `BUILDDEPS_TOKEN is not set` means provisioning, not a source regression. `verify-scenario.yml` is `continue-on-error` best-effort.
-- **Diagrams:** regenerate with `node ~/.agents/skills/archify/bin/archify.mjs finalize <type> <candidate.json> <output.html> --quality <profile> --repo-root .` (add `--out-dir` on reruns).
+- **.NET**: no `global.json`; CI pins SDK **10.0.x** for build/test/format (6.0.x only in `verify-scenario`/`dependency-check` workflows), target frameworks: mod + verification mod `net6.0` (SMAPI boundary — **cannot be retargeted**), tests + verification runner `net10.0`. `LangVersion=latest` and `CheckForOverflowUnderflow=true` on mod/verification/runner — **not** set on `LivingRoots.Tests` (unset). `RollForward=Major`.
+- **Game assemblies**: private release `lfgranja/stardew-raizes-vivas-builddeps` (`gamepath-v1` / `gamepath.zip`), downloaded with `BUILDDEPS_TOKEN` (Actions **and** Dependabot secret; built-in `GITHUB_TOKEN` cannot reach it) into `.gamepath/`. A check failing with `::error::BUILDDEPS_TOKEN is not set` is **provisioning, not a source regression** — never paint or relax a check. `verify-scenario.yml` intentionally downgrades this to a warning + `continue-on-error`.
+- **NuGet**: `dotnet` CLI, default feeds, no central package management; `packages.lock.json` + `dotnet restore --locked-mode` are hard gates in `release-gate.sh`/`code-style.yml`/`quality-gate.yml` — but `build_and_test.yml` uses plain restore and `LivingRoots.Verification.Runner` has **no lock file**. Key pins: ModBuildConfig 4.4.0, SonarAnalyzer.CSharp 10.38.0.16364, NetAnalyzers 11.0.100, xUnit 2.9.2, Moq 4.20.72, FsCheck 2.16.6, coverlet 10.1.1, Test SDK 18.12.0, STJ 11.0.0, JsonSchema.Net 9.7.1 (runner only). `Microsoft.Coyote` 1.7.11 is package-only/unused — do not model concurrency tests on `CoyoteSchedulingTests`.
+- **Python / tools**: `python3` 3.12 gate scripts with `PYTHONPATH=scripts/quality-gate` (`pytest==9.2.0`, `hypothesis==6.170.13`, `PyYAML==6.0.3`); `semgrep==1.182.1` (`requirements-ci.txt`); local tools via `dotnet tool restore` from root `dotnet-tools.json`; `npx --yes jscpd@5.4.2` is the duplication gate. Baselines `.coverage-baseline` / `.jscpd-baseline.json` ratchet only upward via `ratchet-coverage`/`ratchet-duplication`.
+- **CI / merge**: GitHub Actions, CLI `gh`. `dev` requires `sdd-gate` + `Build and Test`, `strict:true`, 0 reviews, `enforce_admins:true`; `main` requires `sdd-gate` + 1 distinct approver, `strict:true`, signatures, and currently `enforce_admins:false` (owner decision `GOV-ADMIN-BYPASS`). Never promote the format-only `Check Formatting` job to a required check. Green `sdd-gate` alone does **not** prove build/test/format. CI divergence: `build_and_test.yml` restores unlocked, builds without `-m:1`, and collects opencover with no coverage gate; `quality-gate.yml` `build-analysis` (locked restore, `coverlet.runsettings`) is what enforces the coverage baseline, and its `gate` job aggregates `static|sca|build-analysis` only.
+- **Deploy gap**: `.github/workflows/release.yml` triggers only on tags `v*.*.*` with `vars.BUILDDEPS_ENABLED == 'true'` and creates a **draft** release; merging `main` does **not** deploy. Promotion/deploy/tag are human-only.
+- **Surface**: CLI/headless — no product UI. Evidence is terminal output plus `gh` rollup. Never fabricate a screenshot.
 
 ## Testing & QA
 
-- **Frameworks:** xUnit + `Microsoft.NET.Test.Sdk` (global `using Xunit;`), Moq, FsCheck/FsCheck.Xunit (`[Property(MaxTest=100)]`), coverlet (cobertura). `Microsoft.Coyote` is package-only — no systematic exploration. `LivingRoots.Tests/Usings.cs` and `LivingRoots.Tests/.editorconfig` (suppresses analyzer rules for tests) are notable.
-- **Organization:** one file per subject (`CompostingBinServiceTests.cs`, `SoilHealthServiceTests.cs`, `ModDataServiceTests.cs`); methods `Method_Scenario_ExpectedResult`. Root files use `namespace LivingRoots.Tests;`; subfolders often use matching namespaces (`LivingRoots.Tests.Invariants`, `.Verification`, `.Architecture`, `.HarvestQuality`). A few legacy singular `*Test.cs` files remain — leave them.
+- **Frameworks**: xUnit 2.9.2 (runner 4.0.1) with global `using Xunit;` (`LivingRoots.Tests/Usings.cs` — FsCheck/Moq must be imported explicitly), Moq 4.20.72, FsCheck/FsCheck.Xunit 2.16.6 (`[Property(MaxTest=100)]`; 50 for expensive visualization loops, 200 for cheap category mapping), coverlet 10.1.1 (cobertura), `LivingRoots.Tests` is `net10.0` referencing the net6 mod + both verification projects. No `xunit.runner.json`; the only test category is `Category=Integration` (8 methods in `ModControllerTests`).
+- **Global state — no reset**: xUnit parallelism is disabled assembly-wide (`AssemblyInfo.cs`: `DisableTestParallelization=true`) because tests install process-global `Game1` statics. `GameStateFixture.Install()` (lock-guarded, idempotent, **no teardown/reset**) sets `Game1.content`/`objectData`/`sounds`/`game1` (via `RuntimeHelpers.GetUninitializedObject`) and seeds `LocationContexts` by reflection. Call it in the constructor of any test touching `HoeDirt`, `GameLocation`, `Item` pipelines, or anything reading `Game1.*`; a missing fixture fails inside game code, not the code under test, and mutations leak to later classes. Don't construct real `Farmer` or use the `ItemRegistry`-resolving `Object` ctor — use `ItemFactory`, `RecordingPlayerInventory`, `PlayerProviderStub`, `SaveIdProviderFixture`, `Stubs/TimeProviderStub` (never wall clock/RNG; deterministic rolls as in `ExtraHarvestStatisticalTests`, `Task.WhenAny(..., Task.Delay(...))` timeouts for concurrency).
+- **Categories/families**: unit (Moq + `Stubs/`), integration/contract, architecture/governance source-scanning (`Architecture/DomainLayeringTests.cs`, `ConstitutionGovernanceTests.cs`, `ProductionSourceGuardTests.cs`, `ExceptionSanitizationTests.cs` — no `.StackTrace` in sources), property-based invariants (`Invariants/`, bounds derived from `ModConstants`), concurrency/multiplayer parity, i18n parity, and headless verification (`Verification/`; `VerificationPipelineTests.cs` at root is *not* runner tests — it is SC-008 rollback). **Source-scanning guards are fragile**: they pin private names (`ExecuteWithConcurrencyGuard`, `_state` flag `1<<7` in `ConcurrencyInvariantsTests`, which silently returns — vacuous green — if the source path is missing), file paths, literal bans, and README text; update the guard in the same change, never delete it. Only skipped tests in the suite: 4 deferred facts in `Invariants/T114_T126_RedPhaseTests.cs`.
+- **Property-test rules**: never take raw `float`/`int` parameters for numeric domains (FsCheck's default float arbitrary emits Min/Max/NaN and false-fails) — use `FsCheckFixture` generators (`AnySoilHealthValue()`, `HealthValues()`, …) after `Arb.Register` via `FsCheckFixture.Register()`; build a **fresh service graph inside each property case** (shared services leak day-start guards/caches across cases).
+- **Adding tests**: only when they catch a plausible consumer-visible bug; deterministic, isolated, full-suite-safe. A test package change requires regenerating `packages.lock.json`. Avoid tautologies and source-text assertions unless the test is explicitly a governance/architecture guard.
+- **Coverage**: `.coverage-baseline` (lines=76.9, branches=67.6) and `.jscpd-baseline.json` (0% duplication) ratchet only in the improving direction (epsilon 0.05pp). `coverlet.runsettings` forces cobertura and **excludes** verification projects, `ModController`, `ModDataService`, `HarvestPatches`, and other hard-to-test classes — the baseline does not measure them. Measure exactly as CI does (the prose command in `docs/quality-gate.md` omits `--settings` and will not match the baseline):
 
-  Test categories: unit (Moq + `Stubs/`), integration/contract, **architecture/governance source-scanning** (`Architecture/DomainLayeringTests.cs`, `ConstitutionGovernanceTests.cs`), **property-based** (`Invariants/` — arbitrary bounds derived from `ModConstants`), **concurrency/multiplayer** (`MultiplayerConcurrencyTests.cs`, `HostAtomicLockServiceTests.cs`), and **i18n parity** (`HeirloomI18nTests.cs`, `AgrochemicalContentParityTests.cs`).
+```bash
+GamePath=/home/luis/stardew-assemblies dotnet test Stardew-LivingRoots.sln -c Release --no-build \
+  --collect:"XPlat Code Coverage" --settings coverlet.runsettings --results-directory ./coverage
+dotnet tool restore
+dotnet reportgenerator -reports:'**/coverage.cobertura.xml' -targetdir:coverage-report -reporttypes:'JsonSummary;TextSummary'
+PYTHONPATH=scripts/quality-gate python -m quality_gate coverage --summary coverage-report/Summary.json --baseline .coverage-baseline
+```
 
-- **Test gotchas:** `GameStateFixture.Install()` installs process-global `Game1` statics and is required in many constructors — omitting it fails inside game code. xUnit parallelism is disabled assembly-wide (`AssemblyInfo.cs`) because of that global state. `VerificationPipelineTests.cs` is *not* runner tests despite the name (it is SC-008 rollback tests); runner tests live in `LivingRoots.Tests/Verification/`.
-
-- **Coverage & baselines:** `.coverage-baseline` (lines=76.9, branches=67.6); `.jscpd-baseline.json` (0% duplication). Baselines ratchet only in the improving direction (`ratchet-coverage` / `ratchet-duplication`; measured worse than baseline → exit 2). `coverlet.runsettings` forces cobertura and **excludes** verification projects, `ModController`, `ModDataService`, `HarvestPatches`, and other hard-to-test classes — the 76.9/67.6 figure does not measure them.
-
-- **Gate 3 (end-to-end):** any change to runnable code needs a real SMAPI session with three independent signals — `soilHealthStateDelta`, `cropPhaseDelta`, `smapiLog` (names in `scripts/lib/signals.sh`). Promotion to `machine-pass` is only via `scripts/lib/promotion.sh`; **`verified` is a human-only E attestation** and is never auto-assigned. Never claim "verified by build / N passed"; the "1447 passed / 0 failed" figure in specs is a documented false-confidence example, not a target. Runner `partial` (missing signal) → exit 19, never promoted. `RUNNER_SMAPI_CAPTURE=excerpt` is effectively a no-op (log is always fully captured), and `save_prepare` rewrites `HOME`/`XDG_*` (`RUNNER_ORIGINAL_HOME` preserves the real home for Python helpers).
+- **Gate 3 discipline**: a real SMAPI session requires three independent signals — `soilHealthStateDelta`, `cropPhaseDelta`, `smapiLog` (schema v4 may declare 2, but `soilHealthStateDelta` + `smapiLog` are always required and omitting `cropPhaseDelta` needs an honest not-applicable reason). Runner writes only `partial` or `machine-pass`; `partial` (missing signal) → exit 19, `FAIL` → 18, `TIMEOUT` → 4, usage → 14, policy → 21. `promotion.sh` alone yields `machine-pass` (host run, clean non-flaky pass, three agreeing signals, honesty ≥ `R`); `verified` is a human-only E attestation ("atested-by: \<nome\> (human)") recorded in an evidence file — **gotcha**: `verify-scenario.sh --check-docs` (`promotion_check_docs`) rejects a `Status: verified` GATE3 block in root docs with exit 21, so never hand-edit markers to claim it. Farmhand/split-screen runs are never `machine-pass`-eligible. Never claim "verified by build / N passed".
+- **CI trust boundary**: `sdd-gate` (`aggregate-gate.sh`: sdd chain + policy drift `check_policy_drift.py` + protected paths + `--check-docs`) runs with no .NET toolchain and no secrets (exits 11–14); `build_and_test.yml` and `release.yml` are gated on `BUILDDEPS_ENABLED` + token; `verify-scenario.yml` is `continue-on-error` best-effort. A red check saying `BUILDDEPS_TOKEN is not set` is provisioning; a red `Build and Test` after restore is a source regression.
