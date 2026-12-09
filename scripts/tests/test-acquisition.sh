@@ -78,6 +78,48 @@ fi
 # integrity-failure.json shape check after a manual write by acquisition_run? skip; check function exists
 require_function acquisition_fetch_asset >/dev/null 2>&1 || true
 
+# fake curl 401: fetch_asset fails with 19 and audit.jsonl gains a status=401 line
+fake_bin="$HARNESS_SANDBOX/fake-bin"
+mkdir -p -- "$fake_bin"
+cat > "$fake_bin/curl" <<'EOF'
+#!/usr/bin/env bash
+out=""
+prev=""
+for arg in "$@"; do
+    if [[ "$prev" == "-o" ]]; then out="$arg"; fi
+    prev="$arg"
+done
+if [[ -n "$out" ]]; then printf 'unauthorized' > "$out"; fi
+printf '401'
+exit 22
+EOF
+chmod +x "$fake_bin/curl"
+acq_audit_dir="$HARNESS_SANDBOX/acquisition-audit"
+mkdir -p -- "$acq_audit_dir"
+RUNNER_LOG_DIR="$acq_audit_dir"
+acq_audit_file="$acq_audit_dir/audit.jsonl"
+acq_dest="$HARNESS_SANDBOX/cache-download/asset.zip"
+old_path="$PATH"
+PATH="$fake_bin:$PATH"
+BUILDDEPS_TOKEN="secret123"
+call_runner_func acquisition_fetch_asset "$acq_dest" "https://github.com/example/asset.zip"
+PATH="$old_path"
+assert_fn_code 19 "fake curl 401 fetch_asset exits 19"
+assert_file_exists "$acq_audit_file" "fake curl 401 writes audit.jsonl"
+if python3 - "$acq_audit_file" <<'PY'
+import json, sys
+found = False
+for ln in open(sys.argv[1], encoding="utf-8").read().splitlines():
+    if not ln.strip():
+        continue
+    rec = json.loads(ln)
+    if type(rec.get("status")) is int and rec["status"] == 401:
+        found = True
+        break
+sys.exit(0 if found else 1)
+PY
+then pass "fake curl 401 audit line has integer status 401"; else fail "fake curl 401 audit line has integer status 401" "no audit line with integer status 401"; fi
+
 # source inspection: token never in argv/URLs
 if grep -q -- 'curl.*\$.*TOKEN\|curl.*BUILDDEPS' scripts/lib/acquisition.sh; then
     # not necessarily a failure; just ensure no token in URL

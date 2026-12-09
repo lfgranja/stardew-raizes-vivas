@@ -10,7 +10,6 @@ _LR_LOGGING_SH_LOADED=1
 
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/common.sh"
 
-_LR_LOG_DIR="${RUNNER_LOG_DIR:-}"
 
 _redact_python() {
     local data="${1:-}"
@@ -92,9 +91,63 @@ PY
 }
 
 log_audit_event() {
-    local event="${1:-audit}"; shift || true
+    local action="" outcome="" resource="" status="" run_id="" ts=""
+    local -a extras=()
+    local first=1 arg k v
+    for arg in "$@"; do
+        if (( first == 1 )) && [[ "$arg" != *=* ]]; then
+            action="$arg"
+            first=0
+            continue
+        fi
+        first=0
+        if [[ "$arg" == *=* ]]; then
+            k="${arg%%=*}"
+            v="${arg#*=}"
+            case "$k" in
+                action) action="$v" ;;
+                outcome) outcome="$v" ;;
+                resource) resource="$v" ;;
+                status) status="$v" ;;
+                runId) run_id="$v" ;;
+                timestamp) ts="$v" ;;
+                actor) ;;
+                *) extras+=("$arg") ;;
+            esac
+        fi
+    done
+    if [[ -z "$action" ]]; then action="audit"; fi
+    if [[ -z "$outcome" ]]; then outcome="unknown"; fi
+    if [[ -z "$resource" ]]; then resource="unknown"; fi
+    if [[ -z "$ts" ]]; then ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; fi
+    if [[ -z "$run_id" ]]; then
+        run_id="${RUNNER_RUN_ID:-${RUN_ID:-${GITHUB_RUN_ID:-unknown}}}"
+    fi
+    action="$(_redact_python "$action")"
+    outcome="$(_redact_python "$outcome")"
+    resource="$(_redact_python "$resource")"
+    local -a redacted_extras=()
+    local pair
+    for pair in "${extras[@]+"${extras[@]}"}"; do
+        k="${pair%%=*}"
+        v="${pair#*=}"
+        redacted_extras+=("$k=$(_redact_python "$v")")
+    done
     local line
-    line="$(_emit_json_line "audit" "info" "$event" "$*")"
+    line="$(python3 - "$ts" "$action" "$outcome" "$resource" "$run_id" "$status" "${redacted_extras[@]+"${redacted_extras[@]}"}" <<'PY'
+import json, re, sys
+ts, action, outcome, resource, run_id, status = sys.argv[1:7]
+obj = {"timestamp": ts, "actor": "runner", "action": action, "outcome": outcome, "resource": resource, "runId": run_id}
+if re.fullmatch(r"-?[0-9]+", status or ""):
+    obj["status"] = int(status)
+for pair in sys.argv[7:]:
+    if "=" in pair:
+        k, v = pair.split("=", 1)
+        if k and k not in obj:
+            obj[k] = v
+print(json.dumps(obj, separators=(",", ":")))
+PY
+)"
     printf '%s\n' "$line"
     _append_sink "audit" "$line"
 }
@@ -152,7 +205,9 @@ log_error_json() { log_error_sink "$@"; }
 # Append to sink files if RUNNER_LOG_DIR is set (best-effort).
 _append_sink() {
     local sink="$1"; local line="$2"
-    if [[ -n "$_LR_LOG_DIR" && -d "$_LR_LOG_DIR" ]]; then
-        printf '%s\n' "$line" >> "${_LR_LOG_DIR}/${sink}.jsonl" 2>/dev/null || true
+    local log_dir="${RUNNER_LOG_DIR:-}"
+    if [[ -n "$log_dir" ]]; then
+        mkdir -p "$log_dir" 2>/dev/null || true
+        printf '%s\n' "$line" >> "${log_dir}/${sink}.jsonl" 2>/dev/null || true
     fi
 }
