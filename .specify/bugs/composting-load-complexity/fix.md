@@ -41,7 +41,7 @@ Leitura de `LivingRoots/Services/CompostingBinService.cs` nesta sessão:
 
 Nenhum código de produção, nenhum teste foi alterado por este fechamento — apenas a
 documentação do bug. As regras T056/T060/T079 citadas na assessment permanecem visíveis no
-código atual (`:482-484`, `:600`, `:608`).
+código atual (`:264`, `:600`, `:608`; `:482-484` é a guarda T134 de payload nulo).
 
 ## Deviations from Assessment
 
