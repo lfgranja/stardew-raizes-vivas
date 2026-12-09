@@ -23,6 +23,8 @@ scenario_validate() {
     # Invoke .NET helper if available (best-effort; does not override a valid python result).
     local helper_dll=""
     for cand in \
+        "LivingRoots.Verification.Runner/bin/Release/net10.0/LivingRoots.Verification.Runner.dll" \
+        "LivingRoots.Verification.Runner/bin/Debug/net10.0/LivingRoots.Verification.Runner.dll" \
         "LivingRoots.Verification.Runner/bin/Release/net6.0/LivingRoots.Verification.Runner.dll" \
         "LivingRoots.Verification.Runner/bin/Debug/net6.0/LivingRoots.Verification.Runner.dll"; do
         if [[ -f "$cand" ]]; then helper_dll="$cand"; break; fi

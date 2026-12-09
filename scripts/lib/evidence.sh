@@ -324,7 +324,7 @@ PY
         local dll
         local _lib_dir
         _lib_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-        for cand in "LivingRoots.Verification.Runner/bin/Release/net6.0/LivingRoots.Verification.Runner.dll" "LivingRoots.Verification.Runner/bin/Debug/net6.0/LivingRoots.Verification.Runner.dll" "$(dirname "$_lib_dir")/LivingRoots.Verification.Runner/bin/Release/net6.0/LivingRoots.Verification.Runner.dll"; do
+        for cand in "LivingRoots.Verification.Runner/bin/Release/net10.0/LivingRoots.Verification.Runner.dll" "LivingRoots.Verification.Runner/bin/Debug/net10.0/LivingRoots.Verification.Runner.dll" "$(dirname "$_lib_dir")/LivingRoots.Verification.Runner/bin/Release/net10.0/LivingRoots.Verification.Runner.dll" "LivingRoots.Verification.Runner/bin/Release/net6.0/LivingRoots.Verification.Runner.dll" "LivingRoots.Verification.Runner/bin/Debug/net6.0/LivingRoots.Verification.Runner.dll" "$(dirname "$_lib_dir")/LivingRoots.Verification.Runner/bin/Release/net6.0/LivingRoots.Verification.Runner.dll"; do
             [[ -f "$cand" ]] && dll="$cand" && break
         done
         if [[ -n "${dll:-}" ]]; then
