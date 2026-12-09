@@ -45,7 +45,7 @@ Este projeto é um mod SMAPI, sem UI de produto própria executável neste ciclo
 
 4. **Ausência do símbolo morto em produção**
    - Comando: `grep -rn --include='*.cs' 'harvested' LivingRoots/`
-   - Resultado esperado: nenhuma ocorrência — o símbolo `harvested` está ausente do código de produção.
+   - Resultado esperado: nenhum símbolo/campo `harvested` no código de produção; ocorrência em prosa de doc-comment (`LivingRoots/Services/HarvestInventoryDelta.cs:14`) é aceitável e registrada em evidência.
    - Automatizável? sim
 
 5. **Build Release com SonarAnalyzer (oráculo S2583)**
