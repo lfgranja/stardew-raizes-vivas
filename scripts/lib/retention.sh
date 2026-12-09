@@ -132,6 +132,67 @@ retention_export() {
     fi
     return 0
 }
+_audit_store_export_append() {
+    local src="$1" dest="$2" line
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ -z "$line" ]] && continue
+        if ! grep -Fxq -- "$line" "$dest" 2>/dev/null; then
+            printf '%s\n' "$line" >> "$dest"
+        fi
+    done < "$src"
+}
+
+# audit_store_export [src] -> append canonical audit lines to RUNNER_AUDIT_STORE.
+# Unset/empty store, https destination, src==dest, and missing src are warn-and-succeed no-ops.
+audit_store_export() {
+    local dest="${RUNNER_AUDIT_STORE:-}"
+    if [[ -z "$dest" ]]; then
+        return 0
+    fi
+    local src="${1:-${RUNNER_LOG_DIR:-/tmp/runner-log}/audit.jsonl}"
+    case "$dest" in
+        https://*)
+            log_warn "audit_store_export: RUNNER_AUDIT_STORE is an https URL; skipping export (no network write)"
+            return 0
+            ;;
+    esac
+    if [[ ! -f "$src" ]]; then
+        log_warn "audit_store_export: source missing, skipping: $src"
+        return 0
+    fi
+    if [[ "$src" == "$dest" ]]; then
+        return 0
+    fi
+    if [[ -e "$dest" ]]; then
+        local src_real dest_real
+        src_real="$(realpath -- "$src" 2>/dev/null || printf '%s' "$src")"
+        dest_real="$(realpath -- "$dest" 2>/dev/null || printf '%s' "$dest")"
+        if [[ "$src_real" == "$dest_real" ]]; then
+            return 0
+        fi
+    fi
+    mkdir -p "$(dirname -- "$dest")" 2>/dev/null || true
+    if command -v flock >/dev/null 2>&1; then
+        (
+            flock -x 9
+            _audit_store_export_append "$src" "$dest"
+        ) 9>>"$dest" 2>/dev/null || true
+        return 0
+    fi
+    local lock_dir="${dest}.lockdir" attempts=0
+    while ! mkdir -- "$lock_dir" 2>/dev/null; do
+        attempts=$((attempts + 1))
+        if (( attempts >= 50 )); then
+            log_warn "audit_store_export: could not acquire lock, skipping: $dest"
+            return 0
+        fi
+        sleep 0.1
+    done
+    _audit_store_export_append "$src" "$dest"
+    rmdir -- "$lock_dir" 2>/dev/null || true
+    return 0
+}
+
 
 # retention_delete_guarded <path> <created_iso> [min_days] [approval_env_var]
 # Refuses deletion before expiry; requires approval after expiry; writes audit event.
@@ -145,20 +206,20 @@ retention_delete_guarded() {
     if ! retention_check_expiry "$created" "$min_days"; then
         log_error "retention_delete_guarded: refusal: before expiry ($min_days days)"
         # audit event
-        audit_event "retention_delete_refused" "path=$path" "reason=before-expiry" "created=$created"
+        audit_event "retention_delete_refused" "outcome=refused" "resource=$path" "reason=before-expiry" "created=$created"
         return "$EXIT_POLICY"
     fi
     # Approval gate
     if [[ "${RUNNER_DELETION_APPROVED:-0}" != "1" && "${RETENTION_DELETE_APPROVED:-0}" != "1" ]]; then
         log_error "retention_delete_guarded: refusal: approval required"
-        audit_event "retention_delete_refused" "path=$path" "reason=no-approval" "created=$created"
+        audit_event "retention_delete_refused" "outcome=refused" "resource=$path" "reason=no-approval" "created=$created"
         return "$EXIT_POLICY"
     fi
     # Perform deletion
     rm -rf -- "$path"
-    audit_event "retention_delete_approved" "path=$path" "created=$created"
+    audit_event "retention_delete_approved" "outcome=approved" "resource=$path" "created=$created"
     return 0
 }
 
 export -f retention_receipt retention_record_timestamp retention_check_expiry \
-          retention_export retention_delete_guarded
+          retention_export retention_delete_guarded audit_store_export
