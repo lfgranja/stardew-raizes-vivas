@@ -3,6 +3,9 @@ if [ -n "${_LR_ACQUISITION_LOADED:-}" ]; then return 0 2>/dev/null || exit 0; fi
 _LR_ACQUISITION_LOADED=1
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/common.sh"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/atomic.sh"
+if [[ -z "${_LR_LOGGING_SH_LOADED:-}" ]]; then
+    source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/logging.sh" 2>/dev/null || true
+fi
 
 ACQ_RELEASE_ID=""; ACQ_ASSET_ID=""; ACQ_ASSET_NAME=""; ACQ_ARCHIVE_SHA=""; ACQ_FILES_JSON=""
 ACQ_CACHE_DIR=""; ACQ_ARCHIVE=""
@@ -187,7 +190,8 @@ acquisition_fetch_asset() {
         chmod 600 "$tmpcfg" 2>/dev/null || true
         local http_code=0
         if [[ -n "$url" ]]; then
-            http_code="$(curl --config "$tmpcfg" -o "$part" -w "%{http_code}" "$url" 2>/dev/null || echo "000")"
+            http_code="$(curl --config "$tmpcfg" -o "$part" -w "%{http_code}" "$url" 2>/dev/null || true)"
+            [[ -n "$http_code" ]] || http_code="000"
         else
             # no URL provided; cannot download in generic case - but tests may call
             printf '' > "$part"
@@ -196,7 +200,8 @@ acquisition_fetch_asset() {
         rm -f "$tmpcfg" 2>/dev/null || true
         if [[ "$http_code" =~ ^[45][0-9][0-9]$ ]]; then
             case "$http_code" in
-                401|403|404) rm -f "$part"; return "$EXIT_ERRORED" ;;
+                401|403) audit_event "token_use" "outcome=denied" "resource=release-asset" "status=$http_code"; rm -f "$part"; return "$EXIT_ERRORED" ;;
+                404) rm -f "$part"; return "$EXIT_ERRORED" ;;
                 429|500|502|503|504) rm -f "$part"; return "$EXIT_ERRORED" ;;
                 *) rm -f "$part"; acquisition_write_integrity_failure "$cache_dir" "http-$http_code"; return "$EXIT_ERRORED" ;;
             esac

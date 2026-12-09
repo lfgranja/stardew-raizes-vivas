@@ -112,6 +112,7 @@ jobs:
         env:
           STARDEW_GAME_PATH: ${{ github.workspace }}/.gamepath
           RUNNER_GAME_PATH: ${{ github.workspace }}/.gamepath
+          RUNNER_LOG_DIR: ${{ runner.temp }}/runner-log
           CI: "true"
         run: |
           set -euo pipefail
@@ -124,6 +125,27 @@ jobs:
           # Full scenario execution requires a runnable Stardew+SMAPI stack in .gamepath;
           # best-effort on hosted infra (may be limited by builddeps contents/runtime).
           bash scripts/verify-scenario.sh --ci --scenario specs/010-headless-verification-runner/fixtures --game-path "${STARDEW_GAME_PATH}" --no-acquire --skip-build 2>&1 || true
+
+      - name: Export audit store
+        if: always()
+        env:
+          RUNNER_AUDIT_STORE: ${{ vars.RUNNER_AUDIT_STORE }}
+          RUNNER_RUN_ID: run-${{ github.run_id }}
+          RUNNER_LOG_DIR: ${{ runner.temp }}/runner-log
+        run: |
+          set -euo pipefail
+          source scripts/lib/logging.sh
+          source scripts/lib/retention.sh
+          audit_event outcome=completed resource=verify-scenario status=200
+          audit_store_export
+
+      - name: Upload audit log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: runner-audit-log
+          path: ${{ runner.temp }}/runner-log/audit.jsonl
+          if-no-files-found: ignore
 
       - name: Verification status (when builddeps unavailable)
         if: env.HAS_BUILDDEPS != 'true'
