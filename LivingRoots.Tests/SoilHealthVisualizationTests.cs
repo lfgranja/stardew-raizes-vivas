@@ -582,8 +582,8 @@ public class SoilHealthVisualizationTests
             return unknownReported == "Unknown" && !unknownReported.Contains('%');
         }
 
-        // T222: health 0 (FR-009 neutral-dirt baseline) renders no
-        // overlay (OverlayRenderer.BuildOverlays), so there is no
+        // T222: health 0 (FR-009 neutral-dirt baseline) renders no unmulched
+        // overlay (OverlayRenderer.BuildOverlays; harness has no mulch service), so there is no
         // drawn value to parse back — assert instead that the
         // frame emitted no drawn-value observable. The Poor floor
         // at 1 means 0 < h < 1 must NOT be clamped to 1 (guarded
@@ -833,8 +833,10 @@ public class SoilHealthVisualizationTests
     /// <summary>
     /// Renders one frame and reports whether it emitted no
     /// drawn-value observable at all — the genuine expectation
-    /// for health 0, which draws no overlay (T222), so there is
-    /// no value to report.
+    /// for health 0 in this harness (no mulch service installed,
+    /// so the mulched-zero branch of BuildOverlays is not engaged;
+    /// unmulched 0 draws no overlay per T222), so there is no
+    /// value to report.
     /// </summary>
     private static bool FrameReportsNoDrawnValue(VisualizationService service, List<string> messages)
     {
@@ -1175,8 +1177,8 @@ public class SoilHealthVisualizationTests
             { DrawnValueTile, tileHealth }
         });
 
-        // T222: health 0 (FR-009 neutral-dirt baseline) renders no
-        // overlay (OverlayRenderer.BuildOverlays), distinct from the
+        // T222: health 0 (FR-009 neutral-dirt baseline) renders no unmulched
+        // overlay (OverlayRenderer.BuildOverlays; harness has no mulch service), distinct from the
         // unknown sentinel which still draws. Genuine assertion for
         // 0: the frame emitted no drawn-value observable at all.
         if (tileHealth == 0f)
@@ -1216,6 +1218,19 @@ public class SoilHealthVisualizationTests
         });
 
         Assert.True(FrameReportsNoDrawnValue(service, messages));
+
+        // Positive control: the same harness does report a drawn
+        // value for a measurable tile, so the absence above cannot
+        // pass vacuously because the frame died early.
+        var controlMessages = new List<string>();
+        var controlService = BuildDrawableValueFrameService(controlMessages);
+        controlService.SetTileHealthData(new Dictionary<Point, float>
+        {
+            { DrawnValueTile, 42f }
+        });
+
+        string controlReported = RenderOneDrawableValueFrame(controlService, controlMessages);
+        Assert.False(string.IsNullOrEmpty(controlReported));
     }
 
     // ──────────────────────────────────────────────

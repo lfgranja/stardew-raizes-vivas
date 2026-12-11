@@ -13,8 +13,8 @@ re-observed at the exact head before merge.
 | 2 targeted x3 | filtro T126+PoorFloorAt1+T126_ZeroHealth | 3/3 Aprovado em cada uma das 3 execuções | PASS | terminal |
 | 3 classe completa | filtro `SoilHealthVisualizationTests` | 19/19 Aprovado (inclui o Fact novo) | PASS | terminal |
 | 4 format | `dotnet format --verify-no-changes --include SoilHealthVisualizationTests.cs` | RC=0 | PASS | terminal |
-| 5 remoto head exato | preencher pós-push via `gh pr checks --watch` | [NV até o push] | — | PR fix/t126-zero-saude-flaky |
-| 6 ACR | revisor contexto limpo | [NV até a revisão] | — | comentário no PR |
+| 5 remoto head exato | `gh pr checks 867 --watch` RC=0 em `e275c0f`; apos P3s novo head reobservado antes do merge | Build and Test pass, Quality Gate gate pass (build-analysis incluso) | PASS | https://github.com/lfgranja/stardew-raizes-vivas/actions/runs/48767382162/job/149923163294 |
+| 6 ACR | revisor contexto limpo (round 1) | NO BLOCKERS; 2 P3 corrigidos: precisao do comentario (mulch branch) + controle positivo no Fact deterministico | PASS | comentario ACR no PR #867 |
 
 Preserved (declarado): comportamento de produção inalterado — nenhum arquivo
 de produção tocado; caminhos não-zero/não-finitos das asserções inalterados.
