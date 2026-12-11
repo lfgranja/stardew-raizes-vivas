@@ -54,7 +54,7 @@
     <PackageReference Include="FsCheck.Xunit" Version="2.16.6" />
     <PackageReference Include="Pathoschild.Stardew.ModBuildConfig" Version="4.4.0" />
     <PackageReference Include="SonarAnalyzer.CSharp" Version="10.38.0.16364" PrivateAssets="all" />
-    <PackageReference Include="Microsoft.CodeAnalysis.NetAnalyzers" Version="11.0.100" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.CodeAnalysis.NetAnalyzers" Version="11.0.101" PrivateAssets="all" />
     <PackageReference Include="Microsoft.Coyote" Version="1.7.11" />
 
   </ItemGroup>
