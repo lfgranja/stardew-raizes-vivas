@@ -582,11 +582,12 @@ public class SoilHealthVisualizationTests
             return unknownReported == "Unknown" && !unknownReported.Contains('%');
         }
 
-        // T222: no zero exemption — health 0 flows through the
-        // genuine assertions below. Zero is the FR-009 unrendered
-        // baseline, not a reportable overlay; the Poor floor at 1
-        // means 0 < h < 1 must NOT be clamped to 1 in the reported
-        // value (no fabrication to floor).
+        // T222: health 0 (FR-009 neutral-dirt baseline) renders no unmulched
+        // overlay (OverlayRenderer.BuildOverlays; harness has no mulch service), so there is no
+        // drawn value to parse back — assert instead that the
+        // frame emitted no drawn-value observable. The Poor floor
+        // at 1 means 0 < h < 1 must NOT be clamped to 1 (guarded
+        // below; no fabrication to floor).
 
         var messages = new List<string>();
         var service = BuildDrawableValueFrameService(messages);
@@ -595,6 +596,11 @@ public class SoilHealthVisualizationTests
         {
             { tile, tileHealth }
         });
+
+        if (tileHealth == 0f)
+        {
+            return FrameReportsNoDrawnValue(service, messages);
+        }
 
         string reported = RenderOneDrawableValueFrame(service, messages);
 
@@ -812,14 +818,7 @@ public class SoilHealthVisualizationTests
     /// </summary>
     private static string RenderOneDrawableValueFrame(VisualizationService service, List<string> messages)
     {
-        messages.Clear();
-
-        Exception? drawBoundary = null;
-        using (new CameraViewportState(DrawnValueViewport))
-        {
-            drawBoundary = Record.Exception(() =>
-                service.RenderOverlays(StandInSpriteBatch(), DrawnValueViewport, new GameTime()));
-        }
+        RenderFrameAbsorbingDrawBoundary(service, messages);
 
         // The frame reached the draw stage — the destination
         // observable fired — so the value observable is owed
@@ -829,6 +828,32 @@ public class SoilHealthVisualizationTests
             LastDrawnOverlayValue(messages, out var reported),
             OverlayValueSeamDemand);
         return reported!;
+    }
+
+    /// <summary>
+    /// Renders one frame and reports whether it emitted no
+    /// drawn-value observable at all — the genuine expectation
+    /// for health 0 in this harness (no mulch service installed,
+    /// so the mulched-zero branch of BuildOverlays is not engaged;
+    /// unmulched 0 draws no overlay per T222), so there is no
+    /// value to report.
+    /// </summary>
+    private static bool FrameReportsNoDrawnValue(VisualizationService service, List<string> messages)
+    {
+        RenderFrameAbsorbingDrawBoundary(service, messages);
+        return !messages.Any(message =>
+            message.StartsWith(DrawnOverlayValueLogPrefix, StringComparison.Ordinal));
+    }
+
+    private static void RenderFrameAbsorbingDrawBoundary(VisualizationService service, List<string> messages)
+    {
+        messages.Clear();
+
+        using (new CameraViewportState(DrawnValueViewport))
+        {
+            _ = Record.Exception(() =>
+                service.RenderOverlays(StandInSpriteBatch(), DrawnValueViewport, new GameTime()));
+        }
     }
 
     /// <summary>
@@ -1152,6 +1177,15 @@ public class SoilHealthVisualizationTests
             { DrawnValueTile, tileHealth }
         });
 
+        // T222: health 0 (FR-009 neutral-dirt baseline) renders no unmulched
+        // overlay (OverlayRenderer.BuildOverlays; harness has no mulch service), distinct from the
+        // unknown sentinel which still draws. Genuine assertion for
+        // 0: the frame emitted no drawn-value observable at all.
+        if (tileHealth == 0f)
+        {
+            return FrameReportsNoDrawnValue(service, messages);
+        }
+
         string reported = RenderOneDrawableValueFrame(service, messages);
 
         // Unmeasurable (NaN/inf): the literal Unknown label — no percentage, no digits.
@@ -1160,14 +1194,43 @@ public class SoilHealthVisualizationTests
             return reported == "Unknown" && !reported.Contains('%') && !reported.Any(char.IsDigit);
         }
 
-        // T222: no zero exemption — health 0 (the FR-009
-        // neutral-dirt baseline) flows through the genuine
-        // assertions below, distinct from the unknown sentinel.
-
         // Measurable: the exact drawable value, never a fabricated percentage.
         return !reported.Contains('%')
             && float.TryParse(reported, NumberStyles.Float, CultureInfo.CurrentCulture, out var drawn)
             && drawn == tileHealth;
+    }
+
+    /// <summary>
+    /// T126 regression: health 0 (FR-009 baseline) draws no overlay
+    /// (T222), so the frame must emit no drawn-value observable —
+    /// the exact counterexample FsCheck generated in CI
+    /// (Original: 0.0f) that falsified the property above, whose
+    /// helper unconditionally demands a drawn value.
+    /// </summary>
+    [Fact]
+    public void T126_ZeroHealth_RendersNoDrawnOverlayValue()
+    {
+        var messages = new List<string>();
+        var service = BuildDrawableValueFrameService(messages);
+        service.SetTileHealthData(new Dictionary<Point, float>
+        {
+            { DrawnValueTile, 0f }
+        });
+
+        Assert.True(FrameReportsNoDrawnValue(service, messages));
+
+        // Positive control: the same harness does report a drawn
+        // value for a measurable tile, so the absence above cannot
+        // pass vacuously because the frame died early.
+        var controlMessages = new List<string>();
+        var controlService = BuildDrawableValueFrameService(controlMessages);
+        controlService.SetTileHealthData(new Dictionary<Point, float>
+        {
+            { DrawnValueTile, 42f }
+        });
+
+        string controlReported = RenderOneDrawableValueFrame(controlService, controlMessages);
+        Assert.False(string.IsNullOrEmpty(controlReported));
     }
 
     // ──────────────────────────────────────────────

@@ -18,7 +18,7 @@ TEST_PROJECT = ROOT / "LivingRoots.Tests" / "LivingRoots.Tests.csproj"
 PROBE = ROOT / "scripts" / "quality-gate" / "analyzer-probe.sh"
 
 SONAR_VERSION = "10.38.0.16364"
-NETANALYZERS_VERSION = "11.0.100"
+NETANALYZERS_VERSION = "11.0.101"
 
 
 def parse_project(path: Path) -> ET.Element:
