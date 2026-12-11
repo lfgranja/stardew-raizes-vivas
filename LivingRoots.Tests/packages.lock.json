@@ -231,8 +231,8 @@
       },
       "System.Collections.Immutable": {
         "type": "Transitive",
-        "resolved": "11.0.0",
-        "contentHash": "Z3pTTvMGhsThIfPDboJDwBY+yCqfNCpYyL4fcPCNo4rVYhlS7Kmg4nkABanRYRSVDPZ3qiXPdGymBzMDuawPNg=="
+        "resolved": "11.0.1",
+        "contentHash": "Y57QYFHx4vSNqcGf46GUqk224aKijLzXSHtI53mCuGe9QZfvuEfnP7jPJwmlhO0XUn3Kw+nevHhl3Yicg1/ldg=="
       },
       "System.Diagnostics.EventLog": {
         "type": "Transitive",
@@ -294,7 +294,7 @@
         "dependencies": {
           "Newtonsoft.Json": "[13.0.4, )",
           "Pathoschild.Stardew.ModBuildConfig": "[4.4.0, )",
-          "System.Collections.Immutable": "[11.0.0, )"
+          "System.Collections.Immutable": "[11.0.1, )"
         }
       },
       "livingroots.verification": {
@@ -303,7 +303,7 @@
           "LivingRoots": "[1.0.0, )",
           "Newtonsoft.Json": "[13.0.4, )",
           "Pathoschild.Stardew.ModBuildConfig": "[4.4.0, )",
-          "System.Collections.Immutable": "[11.0.0, )"
+          "System.Collections.Immutable": "[11.0.1, )"
         }
       },
       "livingroots.verification.runner": {
